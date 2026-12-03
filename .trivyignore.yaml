@@ -1,0 +1,13 @@
+# Time-bound exceptions for the image scans in security.yml. Each entry needs a reason and
+# an expiry; once expired, Trivy reports the finding again. Remove entries when fixed.
+vulnerabilities:
+  # valkey/valkey:9.1.4-alpine: fixed in Alpine 3.24, image not yet rebuilt upstream.
+  - id: CVE-2026-140044
+    statement: busybox httpd information disclosure; valkey does not run httpd.
+    expired_at: 2026-12-17
+  - id: CVE-2026-107494
+    statement: OpenSSL QUIC DoS; valkey uses TLS over TCP only (and no TLS in our compose).
+    expired_at: 2026-12-17
+  - id: CVE-2026-124709
+    statement: OpenSSL QUIC DoS; valkey uses TLS over TCP only (and no TLS in our compose).
+    expired_at: 2026-12-17

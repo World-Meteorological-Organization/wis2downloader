@@ -211,6 +211,7 @@ jobs:
           scanners: vuln,secret
           vuln-type: os,library  # Trivy default, made explicit
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml  # time-bound exceptions, each with a reason
           format: sarif
           output: trivy-image.sarif
           exit-code: "0"
@@ -241,6 +242,7 @@ jobs:
           vuln-type: os,library  # Trivy default, made explicit
           severity: ${{ env.TRIVY_SEVERITY }}
           ignore-unfixed: true
+          trivyignores: .trivyignore.yaml
           format: table
           exit-code: ${{ matrix.report_only && '0' || '1' }}
           skip-setup-trivy: true
