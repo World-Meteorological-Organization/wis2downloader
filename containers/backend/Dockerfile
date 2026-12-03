@@ -31,6 +31,8 @@ FROM debian:trixie-slim
 ENV PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
+# CI passes a new value to rerun the upgrade instead of reusing a cached layer
+ARG APT_REFRESH
 # libmagic1: python-magic; procps: pgrep healthchecks; ca-certificates: broker/download TLS
 RUN apt-get update && \
     apt-get upgrade -y && \
