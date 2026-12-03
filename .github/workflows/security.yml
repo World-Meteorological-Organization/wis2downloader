@@ -28,12 +28,47 @@ env:
   IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
 
 jobs:
+  # Download the vulnerability DB once per run and share it: parallel downloads by every
+  # scan job hit the registry's anonymous rate limit (TOOMANYREQUESTS).
+  trivy-db:
+    name: Trivy DB
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
+        with:
+          version: v0.70.0  # same as trivy-action v0.36.0
+
+      - name: Download vulnerability DB
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-db
+        run: |
+          for attempt in 1 2 3; do
+            trivy image --download-db-only --no-progress && exit 0
+            echo "::warning::DB download failed (attempt ${attempt}), retrying"
+            sleep $((attempt * 60))
+          done
+          exit 1
+
+      - name: Share DB
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: trivy-db
+          path: ${{ runner.temp }}/trivy-db
+          retention-days: 1
+
   trivy-fs:
     name: Trivy repo scan (${{ matrix.runner }})
+    needs: trivy-db
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       security-events: write
+    env:
+      TRIVY_SKIP_DB_UPDATE: "true"  # DB from the trivy-db job
 
     strategy:
       fail-fast: false
@@ -43,6 +78,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
+      - name: Fetch Trivy DB
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: trivy-db
+          path: ${{ runner.temp }}/trivy-db
+
+      # Fixable findings only: unfixed ones are noise in code scanning
       - name: Scan dependencies, IaC and secrets (SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
@@ -50,9 +92,12 @@ jobs:
           scan-ref: .
           scanners: vuln,misconfig,secret
           skip-dirs: ${{ env.TRIVY_SKIP_DIRS }}
+          ignore-unfixed: true
           format: sarif
           output: trivy-fs.sarif
           exit-code: "0"
+          cache: "false"
+          cache-dir: ${{ runner.temp }}/trivy-db
 
       - name: Save SARIF report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -60,6 +105,7 @@ jobs:
         with:
           name: trivy-fs-${{ matrix.runner }}
           path: trivy-fs.sarif
+          retention-days: 60
 
       - name: Upload to code scanning
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
@@ -81,13 +127,18 @@ jobs:
           format: table
           exit-code: "1"
           skip-setup-trivy: true
+          cache: "false"
+          cache-dir: ${{ runner.temp }}/trivy-db
 
   trivy-image:
     name: Trivy image scan (${{ matrix.service }})
+    needs: trivy-db
     runs-on: ubuntu-latest
     permissions:
       contents: read
       security-events: write
+    env:
+      TRIVY_SKIP_DB_UPDATE: "true"  # DB from the trivy-db job
 
     strategy:
       fail-fast: false
@@ -139,15 +190,25 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
+      - name: Fetch Trivy DB
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: trivy-db
+          path: ${{ runner.temp }}/trivy-db
+
+      # Fixable findings only: unfixed ones are noise in code scanning
       - name: Scan image (SARIF)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         with:
           image-ref: ${{ steps.image.outputs.ref }}
           scanners: vuln,secret
           vuln-type: os,library  # Trivy default, made explicit
+          ignore-unfixed: true
           format: sarif
           output: trivy-image.sarif
           exit-code: "0"
+          cache: "false"
+          cache-dir: ${{ runner.temp }}/trivy-db
 
       - name: Save SARIF report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -155,6 +216,7 @@ jobs:
         with:
           name: trivy-image-${{ matrix.service }}
           path: trivy-image.sarif
+          retention-days: 60
 
       - name: Upload to code scanning
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066  # v4.39.3
@@ -175,6 +237,8 @@ jobs:
           format: table
           exit-code: ${{ matrix.report_only && '0' || '1' }}
           skip-setup-trivy: true
+          cache: "false"
+          cache-dir: ${{ runner.temp }}/trivy-db
 
   codeql:
     name: CodeQL
@@ -197,6 +261,7 @@ jobs:
   trivy-release:
     name: Trivy scan of latest release
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: trivy-db
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -205,8 +270,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       LABEL: release-vulnerabilities
+      TRIVY_SKIP_DB_UPDATE: "true"  # DB from the trivy-db job
 
     steps:
+      - name: Fetch Trivy DB
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: trivy-db
+          path: ${{ runner.temp }}/trivy-db
+
       - name: Set up Trivy
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567  # v0.3.1
         with:
@@ -214,6 +286,8 @@ jobs:
 
       - name: Scan release images
         id: scan
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-db  # runner context not allowed in job env
         run: |
           tag=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
