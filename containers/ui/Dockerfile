@@ -1,6 +1,8 @@
 FROM zauberzeug/nicegui:3.19.0
 
-# Pick up Debian security fixes not yet in the base image
+# Pick up Debian security fixes not yet in the base image;
+# CI passes a new APT_REFRESH to rerun the upgrade instead of reusing a cached layer
+ARG APT_REFRESH
 RUN apt-get update && \
     apt-get upgrade -y && \
     rm -rf /var/lib/apt/lists/*

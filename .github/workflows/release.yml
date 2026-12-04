@@ -117,7 +117,11 @@ jobs:
           context: ${{ matrix.context }}
           file: containers/${{ matrix.service }}/Dockerfile
           platforms: linux/amd64
-          build-args: DOCS_VERSION=${{ env.VERSION }}  # UI Help link; ignored by backend
+          # DOCS_VERSION: UI Help link (ignored by backend). APT_REFRESH: new per run, so
+          # apt-get upgrade reruns; the push below uses the same value and reuses these layers.
+          build-args: |
+            DOCS_VERSION=${{ env.VERSION }}
+            APT_REFRESH=${{ github.run_id }}
           load: true
           push: false
           tags: ${{ env.IMAGE }}:scan
@@ -149,7 +153,9 @@ jobs:
           context: ${{ matrix.context }}
           file: containers/${{ matrix.service }}/Dockerfile
           platforms: linux/amd64,linux/arm64
-          build-args: DOCS_VERSION=${{ env.VERSION }}
+          build-args: |
+            DOCS_VERSION=${{ env.VERSION }}
+            APT_REFRESH=${{ github.run_id }}
           push: true
           provenance: mode=max
           sbom: true
