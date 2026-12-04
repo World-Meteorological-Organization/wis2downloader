@@ -18,7 +18,8 @@ permissions:
 # All actions are pinned to commit SHAs (trivy-action tags were hijacked in 2026).
 # Scans gate the build, except report-only third-party images (only fixable by a newer tag);
 # the code scanning upload is best-effort on fork PRs, where GITHUB_TOKEN is read-only.
-# Reports are always kept as artifacts.
+# Reports are always kept as artifacts. SARIF holds all fixable findings for our images, but only
+# fixable high/critical for third-party ones (the rest wait for upstream tags).
 env:
   TRIVY_SEVERITY: CRITICAL,HIGH
   TRIVY_SKIP_DIRS: # placeholder, include all dirs at the moment
@@ -212,6 +213,9 @@ jobs:
           vuln-type: os,library  # Trivy default, made explicit
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml  # time-bound exceptions, each with a reason
+          # Third-party (not built here): high/critical only, so mediums we can't fix don't bury them
+          severity: ${{ matrix.context && 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL' || env.TRIVY_SEVERITY }}
+          limit-severities-for-sarif: "true"
           format: sarif
           output: trivy-image.sarif
           exit-code: "0"
