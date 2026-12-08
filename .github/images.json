@@ -1,0 +1,8 @@
+[
+  {"name": "backend", "dockerfile": "containers/backend/Dockerfile"},
+  {"name": "ui", "dockerfile": "containers/ui/Dockerfile"},
+  {"name": "valkey"},
+  {"name": "loki", "report_only": true},
+  {"name": "prometheus", "report_only": true},
+  {"name": "grafana", "report_only": true}
+]

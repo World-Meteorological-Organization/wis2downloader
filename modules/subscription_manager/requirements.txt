@@ -7,3 +7,4 @@ pyyaml
 prometheus_client>=0.20.0
 certifi>=2026.10.18
 cryptography
+gunicorn
