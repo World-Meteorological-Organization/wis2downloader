@@ -1,0 +1,21 @@
+name: Periodic image scan
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"  # weekly (Mon. 4am)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    uses: ./.github/workflows/scan-published-images.yml
+    permissions:
+      contents: read
+      issues: write
+    with:
+      require-image: /wis2downloader-
+      remediation: |
+        A patch release rebuilds our images with OS fixes; library fixes need a dependency bump first.
+        Third-party images (valkey, loki, prometheus, grafana) need a newer tag in docker-compose.yaml; the patch release pins it in docker-compose.images.yml.
