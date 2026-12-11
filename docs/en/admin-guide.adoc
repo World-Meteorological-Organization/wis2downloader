@@ -89,6 +89,8 @@ The `.env` file contains sensitive credentials. Ensure it is:
 
 WARNING: WIS2 Downloader does not implement authentication or authorisation on the web interface or the subscription manager REST API. Anyone with network access to the UI (port 8080) or the API (port 5002) can view, create, modify, and delete subscriptions.
 
+Before any other service starts, the `preflight` service checks `WIS2DOWNLOADER_BIND_ADDRESS` and stops the stack if it is a public address, not an IP address, or `0.0.0.0` without `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` or on a host with a public address. `docker compose logs preflight` shows the reason. The check covers the configuration only: a private address forwarded from the internet by a router or firewall is not detected, and on Docker Desktop it sees Docker's virtual machine rather than the computer's own interfaces.
+
 In a shared or internet-facing environment you *must* restrict access at the network level. Recommended approaches:
 
 * **Reverse proxy with authentication** — Place nginx or Caddy in front of the UI and API ports, enforcing HTTP Basic Auth or OAuth before forwarding requests.  A minimal nginx configuration:
@@ -101,7 +103,7 @@ location / {
     proxy_pass           http://localhost:8080;
 }
 ----
-* **Firewall rules** — Restrict ports 8080 and 5002 to trusted IP ranges using `iptables`, `ufw`, or cloud security groups.
+* **Firewall rules** — Restrict ports 8080 and 5002 to trusted IP ranges using `iptables`, `ufw`, or cloud security groups. Ports published by Docker bypass `ufw` and the host's `INPUT` rules: filter them in the `DOCKER-USER` chain or on an external firewall.
 * **VPN / private network** — Deploy behind a VPN so that only authenticated VPN users can reach the services.
 
 If the system is running on a server rather than localhost, ensure port 8080 and 5002 are not publicly reachable before adding one of the access controls above.
@@ -296,7 +298,12 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|Host address the published ports (API, UI, Grafana, Prometheus, Loki) listen on. Set to `0.0.0.0` to allow access from other machines.
+|Host address the published API, UI and Grafana ports listen on (Prometheus and Loki always use `127.0.0.1`). Must be `127.0.0.1` or one of the host's private addresses: the stack refuses to start on a public address.
+
+|`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
+|boolean
+|`false`
+|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`.
 
 |`HOST_DATA_PATH`
 |path

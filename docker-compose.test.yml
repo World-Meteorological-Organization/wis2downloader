@@ -21,7 +21,7 @@ services:
 
   subscription-manager:
     ports:
-      - "5001:5001"
+      - "127.0.0.1:5001:5001"
     logging:
       driver: json-file
       options:
@@ -37,7 +37,7 @@ services:
     image: eclipse-mosquitto:2
     entrypoint: ["/bin/sh", "-c", "printf 'listener 1883\\nallow_anonymous true\\n' > /mosquitto/config/mosquitto.conf && exec mosquitto -c /mosquitto/config/mosquitto.conf"]
     ports:
-      - "1883:1883"
+      - "127.0.0.1:1883:1883"
     networks:
       - valkey-net
     logging:

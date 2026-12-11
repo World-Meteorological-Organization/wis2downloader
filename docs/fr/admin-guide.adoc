@@ -96,6 +96,8 @@ Le fichier `.env` contient des identifiants sensibles. Assurez-vous qu'il est :
 
 WARNING: WIS2 Downloader n'implémente pas d'authentification ni d'autorisation sur l'interface web ou l'API REST du gestionnaire d'abonnements. Toute personne ayant accès au réseau sur l'interface (port 8080) ou l'API (port 5002) peut consulter, créer, modifier et supprimer des abonnements.
 
+Avant le démarrage de tout autre service, le service `preflight` vérifie `WIS2DOWNLOADER_BIND_ADDRESS` et arrête la pile s'il s'agit d'une adresse publique, d'une valeur qui n'est pas une adresse IP, ou de `0.0.0.0` sans `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` ou sur un hôte ayant une adresse publique. `docker compose logs preflight` en indique la raison. La vérification ne porte que sur la configuration : une adresse privée redirigée depuis Internet par un routeur ou un pare-feu n'est pas détectée, et sous Docker Desktop elle voit la machine virtuelle de Docker plutôt que les interfaces de l'ordinateur.
+
 Dans un environnement partagé ou accessible depuis Internet, vous *devez* restreindre l'accès au niveau réseau. Approches recommandées :
 
 * **Proxy inverse avec authentification** — Placez nginx ou Caddy devant les ports de l'interface et de l'API, en imposant une authentification HTTP Basic ou OAuth avant de transmettre les requêtes. Une configuration nginx minimale :
@@ -108,7 +110,7 @@ location / {
     proxy_pass           http://localhost:8080;
 }
 ----
-* **Règles de pare-feu** — Restreignez les ports 8080 et 5002 aux plages d'adresses IP de confiance à l'aide de `iptables`, `ufw` ou de groupes de sécurité cloud.
+* **Règles de pare-feu** — Restreignez les ports 8080 et 5002 aux plages d'adresses IP de confiance à l'aide de `iptables`, `ufw` ou de groupes de sécurité cloud. Les ports publiés par Docker contournent `ufw` et les règles `INPUT` de l'hôte : filtrez-les dans la chaîne `DOCKER-USER` ou sur un pare-feu externe.
 * **VPN / réseau privé** — Déployez derrière un VPN afin que seuls les utilisateurs VPN authentifiés puissent atteindre les services.
 
 Si le système s'exécute sur un serveur plutôt que sur localhost, assurez-vous que les ports 8080 et 5002 ne sont pas accessibles publiquement avant d'ajouter l'un des contrôles d'accès ci-dessus.
@@ -303,7 +305,12 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|Adresse de l'hôte sur laquelle écoutent les ports publiés (API, UI, Grafana, Prometheus, Loki). Utilisez `0.0.0.0` pour autoriser l'accès depuis d'autres machines.
+|Adresse de l'hôte sur laquelle écoutent les ports publiés de l'API, de l'UI et de Grafana (Prometheus et Loki utilisent toujours `127.0.0.1`). Doit être `127.0.0.1` ou une adresse privée de l'hôte : la pile refuse de démarrer sur une adresse publique.
+
+|`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
+|boolean
+|`false`
+|Autorise `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (toutes les interfaces). Toujours refusé si l'hôte a une adresse publique. Les ports publiés par Docker contournent les pare-feu de l'hôte comme `ufw`.
 
 |`HOST_DATA_PATH`
 |path

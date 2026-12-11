@@ -38,8 +38,23 @@ x-run-as: &run-as
   user: "${WIS2DOWNLOADER_UID:-10001}:${WIS2DOWNLOADER_GID:-988}"
 
 services:
+  # Refuses to start the stack if the published ports could be reachable from the internet
+  # (modules/shared/shared/preflight.py); every other service waits for it to succeed
+  preflight:
+    image: wis2downloader-backend
+    build: *backend-build
+    <<: [*hardening, *read-only, *run-as]
+    env_file: *default-env
+    network_mode: host  # only to read the host's interface addresses; publishes nothing
+    command: ["python3", "-m", "shared.preflight"]
+    restart: "no"
+    logging: *default-logging
+
   loki:
     container_name: loki
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
     image: grafana/loki:3.7.10
     restart: always
     deploy:
@@ -49,7 +64,7 @@ services:
     command:
       - -config.file=/etc/loki/loki-config.yml
     ports:
-      - "${WIS2DOWNLOADER_BIND_ADDRESS:-127.0.0.1}:3100:3100"
+      - "127.0.0.1:3100:3100"
     volumes:
       - loki-data:/loki
       - ./config/loki/loki-config.yml:/etc/loki/loki-config.yml
@@ -60,6 +75,9 @@ services:
 
   prometheus:
     container_name: prometheus
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
     image: prom/prometheus:v3.16.0
     restart: always
     deploy:
@@ -67,7 +85,7 @@ services:
         limits:
           memory: "${PROMETHEUS_MEMORY_LIMIT:-512m}"
     ports:
-      - "${WIS2DOWNLOADER_BIND_ADDRESS:-127.0.0.1}:9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus-data:/prometheus
@@ -106,8 +124,12 @@ services:
       - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
       - GF_LOG_FILTERS=auth.client.session:error,tsdb.loki:warn,sqlstore.transactions:warn
     depends_on:
-      - prometheus
-      - loki
+      preflight:
+        condition: service_completed_successfully
+      prometheus:
+        condition: service_started
+      loki:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -121,6 +143,9 @@ services:
 
   valkey:
     container_name: valkey
+    depends_on:
+      preflight:
+        condition: service_completed_successfully
     image: valkey/valkey:9.1.4-alpine
     user: valkey  # upstream non-root user; skips the entrypoint's root chown step
     <<: [*hardening, *read-only]
@@ -157,8 +182,12 @@ services:
     env_file: *default-env
     tty: true
     depends_on:
-      - valkey
-      - subscription-manager
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+      subscription-manager:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -183,8 +212,12 @@ services:
     env_file: *default-env
     tty: true
     depends_on:
-      - valkey
-      - subscription-manager
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+      subscription-manager:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -209,8 +242,12 @@ services:
     env_file: *default-env
     tty: true
     depends_on:
-      - valkey
-      - subscription-manager
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+      subscription-manager:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -236,8 +273,12 @@ services:
     env_file: *default-env
     tty: true
     depends_on:
-      - valkey
-      - subscription-manager
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+      subscription-manager:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -262,8 +303,12 @@ services:
     env_file: *default-env
     tty: true
     depends_on:
-      - valkey
-      - subscription-manager
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
+      subscription-manager:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -295,7 +340,10 @@ services:
       - FLASK_PORT=5001
     tty: true
     depends_on:
-      - valkey
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -323,7 +371,10 @@ services:
         - WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL=http://subscription-manager:5001
         - WIS2DOWNLOADER_GRAFANA_URL=${WIS2DOWNLOADER_GRAFANA_URL:-http://host.docker.internal:3000}
       depends_on:
-        - subscription-manager
+        preflight:
+          condition: service_completed_successfully
+        subscription-manager:
+          condition: service_started
       networks:
       - valkey-net
 
@@ -345,7 +396,10 @@ services:
       GLOBAL_BROKER_PASSWORD: everyone
       MQTT_PROTOCOL: websockets
     depends_on:
-      - valkey
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging
@@ -374,7 +428,10 @@ services:
       GLOBAL_BROKER_PASSWORD: everyone
       MQTT_PROTOCOL: websockets
     depends_on:
-      - valkey
+      preflight:
+        condition: service_completed_successfully
+      valkey:
+        condition: service_started
     networks:
       - valkey-net
     logging: *loki-logging

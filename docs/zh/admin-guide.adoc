@@ -96,6 +96,8 @@ IMPORTANT: 在部署到生产环境之前，必须在 `.env` 文件中配置以�
 
 WARNING: WIS2 Downloader 在 Web 界面和订阅管理器 REST API 上未实现身份验证或授权。任何能够访问 UI（端口 8080）或 API（端口 5002）的网络用户都可以查看、创建、修改和删除订阅。
 
+在任何其他服务启动之前，`preflight` 服务会检查 `WIS2DOWNLOADER_BIND_ADDRESS`；如果它是公网地址、不是 IP 地址，或是 `0.0.0.0` 但未设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` 或主机有公网地址，则停止整个栈。`docker compose logs preflight` 会显示原因。该检查只针对配置：无法发现被路由器或防火墙从互联网转发的私有地址；在 Docker Desktop 上，它看到的是 Docker 虚拟机而不是计算机本身的接口。
+
 在共享或面向互联网的环境中，您必须在网络层面限制访问。推荐的方法：
 
 * **使用身份验证的反向代理** — 在 UI 和 API 端口前部署 nginx 或 Caddy，在转发请求前强制执行 HTTP Basic Auth 或 OAuth。一个最简 nginx 配置示例：
@@ -108,7 +110,7 @@ location / {
     proxy_pass           http://localhost:8080;
 }
 ----
-* **防火墙规则** — 使用 `iptables`、`ufw` 或云安全组将端口 8080 和 5002 限制到受信任的 IP 范围。
+* **防火墙规则** — 使用 `iptables`、`ufw` 或云安全组将端口 8080 和 5002 限制到受信任的 IP 范围。注意：Docker 发布的端口会绕过 `ufw` 和主机的 `INPUT` 规则，请在 `DOCKER-USER` 链或外部防火墙中进行过滤。
 * **VPN / 私有网络** — 部署在 VPN 后面，使只有经过身份验证的 VPN 用户才能访问服务。
 
 如果系统运行在服务器而非本机，请在添加上述访问控制之一之前，确保端口 8080 和 5002 无法公开访问。
@@ -303,7 +305,12 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|已发布端口（API、UI、Grafana、Prometheus、Loki）监听的主机地址。设为 `0.0.0.0` 以允许其他机器访问。
+|API、UI 和 Grafana 已发布端口监听的主机地址（Prometheus 和 Loki 始终使用 `127.0.0.1`）。必须是 `127.0.0.1` 或主机的某个私有地址：使用公网地址时整个栈将拒绝启动。
+
+|`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
+|boolean
+|`false`
+|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。
 
 |`HOST_DATA_PATH`
 |path
