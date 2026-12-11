@@ -39,6 +39,10 @@ METRICS: dict[str, tuple[str, str]] = {
         'counter',
         'Total number of failures to queue a download task, by broker.',
     ),
+    'notifications_dropped_total': (
+        'counter',
+        'Total number of MQTT notifications dropped by subscribers before queueing, by broker and reason.',
+    ),
     'notifications_total': (
         'counter',
         'Total number of notifications processed.',

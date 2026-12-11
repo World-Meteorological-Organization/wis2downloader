@@ -91,7 +91,7 @@ IMPORTANT: قبل النشر في بيئة الإنتاج، يجب عليك ته
 يحتوي ملف `.env` على بيانات اعتماد حساسة. تأكد من أنه:
 
 * غير مُرفَق بنظام التحكم في الإصدارات (أضفه إلى `.gitignore`)
-* قابل للقراءة فقط من قِبل مستخدم النشر (`chmod 600 .env`)
+* قابل للقراءة فقط من قِبل مستخدم النشر (`chmod 600 .env`، يطبّقه `setup.sh`)
 * مدعوم نسخًا احتياطيًا بشكل آمن
 
 ==== التحكم في الوصول
@@ -334,6 +334,11 @@ docker compose logs -f subscriber
 |`443`
 |منفذ الوسيط
 
+|`GLOBAL_BROKER_TLS`
+|boolean
+|`true`
+|استخدام TLS مع التحقق من الشهادة على أي منفذ. اضبطه على `false` فقط لوسيط محلي بدون TLS (مثل وسيط اختبار).
+
 |`GLOBAL_BROKER_USERNAME`
 |string
 |`everyone`
@@ -389,7 +394,17 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|انتهاء صلاحية القفل لمنع التنزيلات المتزامنة
+|انتهاء صلاحية القفل لمنع التنزيلات المتزامنة (بالثواني)؛ يُرفَع إلى `DOWNLOAD_MAX_SECONDS` + 120 على الأقل ليتجاوز أطول تنزيل
+
+|`VALKEY_MAXMEMORY`
+|string
+|`3gb`
+|حد ذاكرة Valkey ‏(`maxmemory`، مثل `3gb`). يرفض Valkey الكتابة عند بلوغه، لذا حدِّده بحسب حجم الطابور المتوقع
+
+|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
+|integer
+|`80`
+|يتجاهل المشتركون الإشعارات الجديدة ما دام استخدام ذاكرة Valkey يساوي هذه النسبة من `VALKEY_MAXMEMORY` أو يتجاوزها، لإبقاء مساحة للأقفال وإزالة التكرار والاشتراكات؛ ويُستأنف الإدراج في الطابور عند انخفاضه (`0` = معطَّل)
 |===
 
 ==== إعدادات Celery
@@ -417,7 +432,24 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |السماح بالتنزيل من العناوين الخاصة وعناوين الاسترجاع والعناوين المحلية للرابط (مثل ذاكرة تخزين مؤقت على شبكة محلية). تفشل التنزيلات المحظورة بالخطأ `BlockedAddressError`.
+
+|`DOWNLOAD_MAX_BYTES`
+|integer
+|`10737418240`
+|الحد الأقصى لحجم التنزيل الواحد بالبايت (`0` = بلا حد). يُوقف التنزيل أيضًا عندما يتجاوز `length` المُعلن في الرابط بأكثر من 5% (64 KiB على الأقل). تفشل التنزيلات الكبيرة جدًا بالخطأ `DownloadTooLargeError`.
+
+|`DOWNLOAD_MIN_FREE_BYTES`
+|integer
+|`1073741824`
+|مساحة القرص الحرة (بالبايت) التي يجب الإبقاء عليها. تفشل التنزيلات التي قد تنزل بها عن هذا الحد بالخطأ `InsufficientDiskSpaceError`.
+
+|`DOWNLOAD_REQUIRE_INTEGRITY`
+|boolean
+|`false`
+|تخطي الإشعارات التي لا تحتوي على `properties.integrity` (`MissingIntegrityError`). عند `false` تُحفظ هذه الملفات دون تحقق وتُحتسب بالتسمية `verified="false"` في `wis2downloader_downloads_total`.
 |===
+
+يُستخدَم المحتوى المضمَّن في الإشعار (`properties.content`) بدلًا من الرابط، حتى `DOWNLOAD_MAX_BYTES`. تُحفَظ الإشعارات التي تحتوي على محتوى مضمَّن دون رابط باسم الجزء الأخير من `data_id`. إذا كان المحتوى غير صالح يُستخدَم الرابط إن وُجد.
 
 [[container-memory-limits]]
 ==== حدود ذاكرة الحاويات
@@ -614,7 +646,7 @@ NOTE: تُخزَّن المقاييس بصورة ذرية في Valkey باستخ
 
 |`wis2downloader_downloads_total`
 |Counter
-|الملفات المُنزَّلة بنجاح (التسميات: cache, media_type)
+|الملفات المُنزَّلة بنجاح (التسميات: cache, media_type, verified)
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -631,6 +663,10 @@ NOTE: تُخزَّن المقاييس بصورة ذرية في Valkey باستخ
 |`wis2downloader_queue_errors_total`
 |Counter
 |إخفاقات وضع مهمة Celery في قائمة الانتظار من قِبل المشترك (التسميات: broker)
+
+|`wis2downloader_notifications_dropped_total`
+|Counter
+|الإشعارات التي يتجاهلها المشترك قبل إدراجها في قائمة الانتظار (التسميات: broker، ‏reason: ‏`valkey_memory`، ‏`invalid_json`)
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -708,6 +744,8 @@ docker compose logs -f -t subscriber
 ----
 
 تُجمِّع Loki السجلات أيضًا ويمكن الاستعلام عنها في Grafana.
+
+للحد من حجم السجلات، لا تكتب عمليات التنزيل أسطر Celery ‏`Task ... received` و`succeeded` و`retry` الخاصة بالتنزيلات. تُسجَّل التنزيلات الفاشلة وإعادات محاولة HTTP كتحذيرات، وتتوفر الإجماليات في المقاييس.
 
 == الصيانة
 

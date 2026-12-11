@@ -1,5 +1,32 @@
 # WIS2 Downloader Refactor - Progress Log
 
+## 2026-12-11
+
+### Download hardening
+
+- Size limits: `DOWNLOAD_MAX_BYTES` (default 10 GiB, `0` = no limit), tightened to the link's declared `length` + 5% (at least 64 KiB). Checked against the declared length and `Content-Length` before reading, and on decoded bytes while streaming (so compressed bodies cannot inflate past it). Oversized downloads fail with `DownloadTooLargeError`; aborted connections are closed, not reused.
+- Embedded content (`properties.content`) is written to disk as it is decoded: gzip is inflated in 1 MiB chunks and stopped once past the declared `size`, so a small payload cannot inflate to gigabytes in worker memory. Limited by `DOWNLOAD_MAX_BYTES` like downloads; invalid content falls back to the link with a fresh hash. `size` (the unencoded size, WNM 1.16) is checked when present but no longer required, and encoding names are case-insensitive (`UTF-8`, as the spec text writes it, is accepted).
+- Notifications with embedded content but no link are saved (previously skipped with `MissingDownloadURLError`). With invalid content and no link they fail with `InvalidEmbeddedContentError`; with no name from the `data_id` or URL, `MissingFileNameError`.
+- Credentials are sent only over https: a subscription with credentials fails `http://` downloads with `InsecureCredentialsError` (redirects to another scheme or host already drop `Authorization`).
+- `DOWNLOAD_MIN_FREE_BYTES` (default 1 GiB): downloads that would leave less free space fail with `InsufficientDiskSpaceError`.
+- Integrity: every file is hashed (the notification's method, else sha512) and the hash is recorded in the `by-hash` tracker, so a later notification carrying that hash is not downloaded again. Notifications without `properties.integrity` are saved unverified, logged, and counted with `verified="false"` on `wis2downloader_downloads_total`; `DOWNLOAD_REQUIRE_INTEGRITY=true` skips them (`MissingIntegrityError`). A size different from the declared `length` is logged.
+- File names come from the last part of the `data_id` (was the URL basename), so they no longer depend on which cache served the file. Only `A-Za-z0-9._+-` are kept (others become `_`), leading dots are removed and names are cut to 200 characters, extension kept. A missing extension comes from the URL, else from the detected media type; the URL name is used only without a `data_id`.
+- A name held by another notification is no longer skipped or overwritten. The file is saved as `<name>.<id>.<ext>` (`<id>` from the `data_id`), identical files are skipped, and `rel=update` replaces only the file saved for the same `data_id` (path kept in the `by-data-id` tracker).
+- Download pool keeps up to 32 idle connections per cache (was 1, which logged "Connection pool is full" and reconnected under load); no warning for notifications without a hash to track.
+- Celery's per-notification `Task ... received`, `succeeded` and `retry` lines are no longer logged for `download_from_wis2`; failures and HTTP retries are still logged as warnings, and the counts are in the metrics.
+- Subscriber: TLS (certificate verified) on any broker port; `GLOBAL_BROKER_TLS=false` turns it off, e.g. for the test broker. Previously only ports 443/8883 used TLS.
+- Subscriber flood guard: while Valkey memory use is at or above `QUEUE_MAX_VALKEY_MEMORY_PERCENT` (default 80) of `maxmemory` (`VALKEY_MAXMEMORY`), new notifications are dropped instead of queued, so a backlog cannot fill Valkey and block locks, deduplication and subscription writes. Checked at most once a second; one warning when dropping starts, one info line when it stops. Message size is left to the broker's MQTT limits.
+- New metric `wis2downloader_notifications_dropped_total` (labels `broker`, `reason`: `valkey_memory`, `invalid_json`). `notifications_received_total` now also counts dropped messages.
+- Download lock: each worker sets a unique token and releases the lock only if it still holds it (compare-and-delete script), so a worker can no longer remove another's lock. The lock lasts at least `DOWNLOAD_MAX_SECONDS` + 120 (`VALKEY_MESSAGE_LOCK` is now a minimum), so it no longer expires mid-download. A copy waiting for the lock retries every 30 s for as long as the lock can last, then sees the dedup result instead of failing after 100 s with `LockAcquisitionError`.
+- HTTP retries (429/5xx, up to 5) are counted in the job (`_http_retries`) instead of by Celery, whose counter also includes lock waits; a copy that waited for the lock no longer fails on its first 5xx. The task's Celery `max_retries` is unset; each retry path sets its own limit.
+- Subscription manager logs an error at startup for each stored filter that `validate_filter` rejects (stored before validation existed or edited by hand); the subscriptions are kept unchanged.
+- `setup.sh`: `.env` is created owner-only (mode 600, also enforced on reruns); the Grafana password prompt is hidden (`read -s`) and a generated password is no longer printed.
+- Valkey runs with `--protected-mode yes` (the image defaults to `no`): with an empty `VALKEY_PASSWORD` it refuses other containers instead of serving them unauthenticated. The CI compose file publishes 6379 on 127.0.0.1 only.
+- API responses carry `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` and a Content-Security-Policy (`script-src 'self'`, no `unsafe-eval`, `frame-ancestors 'none'`; inline styles and `data:` images allowed for Swagger UI). No HSTS until TLS (#44).
+- Swagger UI is served by the API from `static/swagger-ui/` (swagger-ui-dist 5.36.0, was 5.11.0 from unpkg) instead of a CDN; the init script moved out of the page so inline scripts can be blocked, and the validator badge request to validator.swagger.io is disabled.
+- Downloads fail with `InvalidTargetDirectory` if the target directory resolves outside the data root (e.g. through a symlinked directory); checked before any directory is created.
+- API: filters are validated on create and update (`validate_filter` in `shared/filters.py`): same rule checks as the UI (`id`, `order`, `match`, `action`), plus limits of 100 rules, 500 conditions, nesting 10 deep, and `regex` patterns of 500 characters that must compile. Invalid filters get HTTP 400 naming the rule and problem. Request bodies are capped at 1 MiB (HTTP 413).
+
 ## 2026-10-05
 
 ### Release Process

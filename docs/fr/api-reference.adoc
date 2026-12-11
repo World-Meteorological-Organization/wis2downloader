@@ -415,7 +415,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |Fichiers téléchargés avec succès
 
 |`wis2downloader_downloads_bytes_total`
@@ -490,6 +490,14 @@ Toutes les réponses d'erreur suivent ce format :
 |"queue must be one of: high_priority, large_files, small_files"
 |Nom de file d'attente inconnu
 
+|400
+|"filter ...", "rule {i}: ..."
+|Filtre mal formé ou au-delà d'une limite (le message indique la règle et le problème)
+
+|413
+|"Request body larger than 1 MiB"
+|Corps de requête de plus de 1 Mio
+
 |404
 |"Subscription '{id}' not found"
 |UUID inexistant
@@ -531,7 +539,7 @@ Enregistrement d'abonnement complet tel que stocké et retourné par l'API.
 
 |`credentials`
 |objet \| null
-|Identifiants utilisés pour le téléchargement. Les secrets sont masqués dans les réponses.
+|Identifiants utilisés pour le téléchargement, envoyés uniquement en https. Les secrets sont masqués dans les réponses.
 
 |`queue`
 |string

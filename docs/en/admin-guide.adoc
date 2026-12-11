@@ -82,7 +82,7 @@ IMPORTANT: Before deploying to production, you must configure these security set
 The `.env` file contains sensitive credentials. Ensure it is:
 
 * Not committed to version control (add to `.gitignore`)
-* Readable only by the deployment user (`chmod 600 .env`)
+* Readable only by the deployment user (`chmod 600 .env`, set by `setup.sh`)
 * Backed up securely
 
 ==== Access Control
@@ -325,6 +325,11 @@ docker compose logs -f subscriber
 |`443`
 |Broker port
 
+|`GLOBAL_BROKER_TLS`
+|boolean
+|`true`
+|Use TLS with certificate verification on any port. Set `false` only for a local broker without TLS (e.g. a test broker).
+
 |`GLOBAL_BROKER_USERNAME`
 |string
 |`everyone`
@@ -380,7 +385,17 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|Lock expiration for concurrent download prevention
+|Lock expiration for concurrent download prevention (seconds); raised to at least `DOWNLOAD_MAX_SECONDS` + 120 so it outlives the longest download
+
+|`VALKEY_MAXMEMORY`
+|string
+|`3gb`
+|Valkey memory limit (`maxmemory`, e.g. `3gb`). Valkey refuses writes when it is reached, so size it for the expected backlog
+
+|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
+|integer
+|`80`
+|Subscribers drop new notifications while Valkey memory use is at or above this percentage of `VALKEY_MAXMEMORY`, keeping room for locks, deduplication and subscriptions; queueing resumes when it falls below (`0` = off)
 |===
 
 ==== Celery Settings
@@ -408,7 +423,24 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |Allow downloads from private, loopback and link-local addresses (e.g. a cache on a local network). Blocked downloads fail with `BlockedAddressError`.
+
+|`DOWNLOAD_MAX_BYTES`
+|integer
+|`10737418240`
+|Maximum size of a single download in bytes (`0` = no limit). A download is also stopped once it exceeds the link's declared `length` by more than 5% (at least 64 KiB). Oversized downloads fail with `DownloadTooLargeError`.
+
+|`DOWNLOAD_MIN_FREE_BYTES`
+|integer
+|`1073741824`
+|Free disk space (bytes) to keep. Downloads that would go below it fail with `InsufficientDiskSpaceError`.
+
+|`DOWNLOAD_REQUIRE_INTEGRITY`
+|boolean
+|`false`
+|Skip notifications without `properties.integrity` (`MissingIntegrityError`). When `false`, such files are saved unverified and counted with `verified="false"` in `wis2downloader_downloads_total`.
 |===
+
+Content embedded in a notification (`properties.content`) is used instead of the link, up to `DOWNLOAD_MAX_BYTES`. Notifications with embedded content but no link are saved under the last part of their `data_id`. Invalid content falls back to the link if there is one.
 
 [[container-memory-limits]]
 ==== Container Memory Limits
@@ -605,7 +637,7 @@ NOTE: Metrics are stored atomically in Valkey using `HINCRBYFLOAT` and exposed a
 
 |`wis2downloader_downloads_total`
 |Counter
-|Successfully downloaded files (labels: cache, media_type)
+|Successfully downloaded files (labels: cache, media_type, verified)
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -622,6 +654,10 @@ NOTE: Metrics are stored atomically in Valkey using `HINCRBYFLOAT` and exposed a
 |`wis2downloader_queue_errors_total`
 |Counter
 |Failures to queue a Celery task from the subscriber (labels: broker)
+
+|`wis2downloader_notifications_dropped_total`
+|Counter
+|Notifications dropped by the subscriber before queueing (labels: broker, reason: `valkey_memory`, `invalid_json`)
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -699,6 +735,8 @@ docker compose logs -f -t subscriber
 ----
 
 Logs are also collected by Loki and queryable in Grafana.
+
+To keep log volume down, download workers do not write Celery's `Task ... received`, `succeeded` or `retry` lines for downloads. Failed downloads and HTTP retries are logged as warnings, and the totals are in the metrics.
 
 == Maintenance
 

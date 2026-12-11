@@ -89,7 +89,7 @@ IMPORTANT: Avant de déployer en production, vous devez configurer ces paramètr
 Le fichier `.env` contient des identifiants sensibles. Assurez-vous qu'il est :
 
 * Non versionné (ajoutez-le à `.gitignore`)
-* Lisible uniquement par l'utilisateur de déploiement (`chmod 600 .env`)
+* Lisible uniquement par l'utilisateur de déploiement (`chmod 600 .env`, appliqué par `setup.sh`)
 * Sauvegardé de manière sécurisée
 
 ==== Contrôle d'accès
@@ -332,6 +332,11 @@ docker compose logs -f subscriber
 |`443`
 |Port du courtier
 
+|`GLOBAL_BROKER_TLS`
+|boolean
+|`true`
+|Utilise TLS avec vérification du certificat sur tout port. Ne mettre `false` que pour un courtier local sans TLS (p. ex. un courtier de test).
+
 |`GLOBAL_BROKER_USERNAME`
 |string
 |`everyone`
@@ -387,7 +392,17 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|Expiration du verrou pour la prévention des téléchargements simultanés
+|Expiration du verrou pour la prévention des téléchargements simultanés (secondes) ; porté à au moins `DOWNLOAD_MAX_SECONDS` + 120 pour couvrir le plus long téléchargement
+
+|`VALKEY_MAXMEMORY`
+|string
+|`3gb`
+|Limite mémoire de Valkey (`maxmemory`, p. ex. `3gb`). Valkey refuse les écritures une fois la limite atteinte : dimensionnez-la selon l'arriéré attendu
+
+|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
+|integer
+|`80`
+|Les abonnés abandonnent les nouvelles notifications tant que la mémoire de Valkey atteint ou dépasse ce pourcentage de `VALKEY_MAXMEMORY`, afin de garder de la place pour les verrous, la déduplication et les abonnements ; la mise en file reprend dès qu'elle repasse en dessous (`0` = désactivé)
 |===
 
 ==== Paramètres Celery
@@ -415,7 +430,24 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |Autorise les téléchargements depuis des adresses privées, de bouclage et link-local (p. ex. un cache sur un réseau local). Les téléchargements bloqués échouent avec `BlockedAddressError`.
+
+|`DOWNLOAD_MAX_BYTES`
+|integer
+|`10737418240`
+|Taille maximale d'un téléchargement en octets (`0` = sans limite). Un téléchargement est aussi arrêté dès qu'il dépasse de plus de 5 % (au moins 64 Kio) la `length` déclarée dans le lien. Les téléchargements trop volumineux échouent avec `DownloadTooLargeError`.
+
+|`DOWNLOAD_MIN_FREE_BYTES`
+|integer
+|`1073741824`
+|Espace disque libre (octets) à conserver. Les téléchargements qui le feraient passer en dessous échouent avec `InsufficientDiskSpaceError`.
+
+|`DOWNLOAD_REQUIRE_INTEGRITY`
+|boolean
+|`false`
+|Ignore les notifications sans `properties.integrity` (`MissingIntegrityError`). Avec `false`, ces fichiers sont enregistrés sans vérification et comptés avec `verified="false"` dans `wis2downloader_downloads_total`.
 |===
+
+Le contenu intégré à une notification (`properties.content`) est utilisé à la place du lien, jusqu'à `DOWNLOAD_MAX_BYTES`. Les notifications avec contenu intégré mais sans lien sont enregistrées sous la dernière partie de leur `data_id`. Un contenu invalide est remplacé par le lien s'il existe.
 
 [[container-memory-limits]]
 ==== Limites de mémoire des conteneurs
@@ -612,7 +644,7 @@ NOTE: Les métriques sont stockées de manière atomique dans Valkey via `HINCRB
 
 |`wis2downloader_downloads_total`
 |Counter
-|Fichiers téléchargés avec succès (étiquettes : cache, media_type)
+|Fichiers téléchargés avec succès (étiquettes : cache, media_type, verified)
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -629,6 +661,10 @@ NOTE: Les métriques sont stockées de manière atomique dans Valkey via `HINCRB
 |`wis2downloader_queue_errors_total`
 |Counter
 |Échecs de mise en file d'attente d'une tâche Celery depuis l'abonné (étiquettes : broker)
+
+|`wis2downloader_notifications_dropped_total`
+|Counter
+|Notifications abandonnées par l'abonné avant la mise en file d'attente (étiquettes : broker, reason : `valkey_memory`, `invalid_json`)
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -706,6 +742,8 @@ docker compose logs -f -t subscriber
 ----
 
 Les journaux sont également collectés par Loki et interrogeables dans Grafana.
+
+Pour limiter le volume des journaux, les workers de téléchargement n'écrivent pas les lignes Celery `Task ... received`, `succeeded` ou `retry` des téléchargements. Les téléchargements en échec et les nouvelles tentatives HTTP sont journalisés en avertissement, et les totaux figurent dans les métriques.
 
 == Maintenance
 

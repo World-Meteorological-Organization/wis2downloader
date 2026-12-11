@@ -146,6 +146,8 @@ paths:
                 $ref: '#/components/schemas/Subscription'
         "400":
           $ref: '#/components/responses/BadRequest'
+        "413":
+          $ref: '#/components/responses/PayloadTooLarge'
         "503":
           $ref: '#/components/responses/ServiceUnavailable'
 
@@ -204,6 +206,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Subscription'
+        "400":
+          $ref: '#/components/responses/BadRequest'
+        "413":
+          $ref: '#/components/responses/PayloadTooLarge'
         "404":
           $ref: '#/components/responses/NotFound'
         "503":
@@ -476,6 +482,15 @@ components:
             $ref: '#/components/schemas/Error'
           example:
             error: "No topic provided"
+
+    PayloadTooLarge:
+      description: Request body larger than 1 MiB
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: "Request body larger than 1 MiB"
 
     NotFound:
       description: Resource not found

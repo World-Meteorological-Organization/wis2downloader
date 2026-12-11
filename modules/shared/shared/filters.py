@@ -291,6 +291,77 @@ def _evaluate_match(match: dict, ctx: MatchContext) -> bool:
     return False
 
 
+# Limits on filters accepted by the API; evaluation is per notification, so keep it bounded
+MAX_FILTER_RULES = 100
+MAX_FILTER_DEPTH = 10
+MAX_FILTER_CONDITIONS = 500
+MAX_REGEX_LENGTH = 500
+
+_REQUIRED_RULE_FIELDS = {'id': str, 'order': (int, float), 'match': dict, 'action': str}
+_VALID_ACTIONS = frozenset({'accept', 'reject', 'continue'})
+
+
+def validate_filter(filters) -> str | None:
+    """Return an error message if *filters* is malformed or over the limits, else None."""
+    if not filters:
+        return None
+    if not isinstance(filters, dict):
+        return "filter must be an object"
+    rules = filters.get('rules', [])
+    if not isinstance(rules, list):
+        return "filter 'rules' must be a list"
+    if len(rules) > MAX_FILTER_RULES:
+        return f"filter has more than {MAX_FILTER_RULES} rules"
+    conditions = [0]
+    for i, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            return f"rule {i} must be an object"
+        for name, expected in _REQUIRED_RULE_FIELDS.items():
+            if not isinstance(rule.get(name), expected) or isinstance(rule.get(name), bool):
+                return f"rule {i}: '{name}' is missing or has the wrong type"
+        if rule['action'] not in _VALID_ACTIONS:
+            return f"rule {i}: 'action' must be one of: accept, reject, continue"
+        if error := _validate_match(rule['match'], 1, conditions):
+            return f"rule {i}: {error}"
+    return None
+
+
+def _validate_match(match, depth: int, conditions: list[int]) -> str | None:
+    if not isinstance(match, dict):
+        return "conditions must be objects"
+    if depth > MAX_FILTER_DEPTH:
+        return f"conditions nested more than {MAX_FILTER_DEPTH} deep"
+    conditions[0] += 1
+    if conditions[0] > MAX_FILTER_CONDITIONS:
+        return f"filter has more than {MAX_FILTER_CONDITIONS} conditions"
+    for key in ('all', 'any'):
+        if key in match:
+            if not isinstance(match[key], list):
+                return f"'{key}' must be a list"
+            for sub in match[key]:
+                if error := _validate_match(sub, depth + 1, conditions):
+                    return error
+    if 'not' in match and (error := _validate_match(match['not'], depth + 1, conditions)):
+        return error
+    # regex operands sit on property matches or inside simple field conditions
+    for cond in (match, *(v for k, v in match.items() if k in _SIMPLE_FIELDS and isinstance(v, dict))):
+        if 'regex' in cond and (error := _regex_error(cond['regex'])):
+            return error
+    return None
+
+
+def _regex_error(pattern) -> str | None:
+    if not isinstance(pattern, str):
+        return "'regex' must be a string"
+    if len(pattern) > MAX_REGEX_LENGTH:
+        return f"'regex' longer than {MAX_REGEX_LENGTH} characters"
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        return f"invalid 'regex': {e}"
+    return None
+
+
 def apply_filters(filters: dict, ctx: MatchContext) -> tuple[str, str | None]:
     """Evaluate filter rules against a context.
 

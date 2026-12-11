@@ -13,7 +13,7 @@ from redis.exceptions import ConnectionError
 from shared import (
     get_valkey_client, setup_logging,
     set_gauge, generate_prometheus_text,
-    VALID_QUEUES, DEFAULT_QUEUE,
+    VALID_QUEUES, DEFAULT_QUEUE, validate_filter,
 )
 from shared.config_check import Setting, VALKEY_SETTINGS, require_settings
 from subscription_manager.subscriptions_file import read_subscriptions, write_subscriptions
@@ -112,7 +112,30 @@ GLOBAL_SUBSCRIPTIONS_KEY = "global:subscriptions"
 FERNET = Fernet(os.environ['SUBSCRIPTIONS_ENCRYPTION_KEY'])
 
 app = Flask(__name__, instance_relative_config=True)
-app.config.from_mapping(SECRET_KEY=os.environ['FLASK_SECRET_KEY'])
+# Request bodies are small JSON documents; larger ones get 413
+app.config.from_mapping(SECRET_KEY=os.environ['FLASK_SECRET_KEY'], MAX_CONTENT_LENGTH=1024 * 1024)
+
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+
+
+@app.after_request
+def security_headers(response):
+    # No HSTS until TLS (#44). Swagger UI is served locally; it sets inline styles and uses data: images
+    response.headers.setdefault('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+    response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    response.headers.setdefault('X-Frame-Options', 'DENY')
+    response.headers.setdefault('Referrer-Policy', 'no-referrer')
+    response.headers.setdefault('Cache-Control', 'no-store')  # responses carry subscription data
+    return response
+
+
+@app.errorhandler(413)
+def request_too_large(_error):
+    return jsonify({"error": "Request body larger than 1 MiB"}), 413
 
 
 # ==================== VALKEY HELPERS ====================
@@ -226,12 +249,21 @@ def _restore_from_file() -> None:
     LOGGER.info(f"Restored {len(subs)} subscription(s) from {SUBSCRIPTIONS_FILE}")
 
 
+def _report_invalid_filters(subs: dict) -> None:
+    """Log stored filters that the API would now reject (saved before validation, or edited by hand)."""
+    for sub_id, sub_data in subs.items():
+        if error := validate_filter(sub_data.get('filter')):
+            LOGGER.error("Subscription %s (topic %s) has an invalid filter: %s; update it via the API",
+                         sub_id, sub_data.get('topic'), error)
+
+
 def sync_subscriptions_file() -> None:
     """Restore from the file if Valkey has no subscriptions, otherwise save a fresh copy."""
     if _get_all_subscriptions():
         _save_subscriptions_file()
     elif SUBSCRIPTIONS_FILE.exists():
         _restore_from_file()
+    _report_invalid_filters(_get_all_subscriptions())
 
 
 def _startup_sync(retries: int = 12, delay: float = 5.0) -> None:
@@ -323,6 +355,8 @@ def add_subscription():
     save_path = normalise_path(data.get('target', '') or '')
     # accept both 'filter' (new) and 'filters' (legacy) in the request body
     filter_config = data.get('filter') or data.get('filters') or {}
+    if error := validate_filter(filter_config):
+        return jsonify({"error": error}), 400
 
     credentials = data.get('credentials')
     if error := _credentials_error(credentials):
@@ -412,6 +446,8 @@ def update_subscription(sub_id):
     if 'target' in data:
         sub_data['save_path'] = normalise_path(data['target'])
     if 'filter' in data:
+        if error := validate_filter(data['filter']):
+            return jsonify({"error": error}), 400
         sub_data['filter'] = data['filter']
     if 'credentials' in data:
         if error := _credentials_error(data['credentials']):

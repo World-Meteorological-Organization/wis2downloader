@@ -408,7 +408,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |Successfully downloaded files
 
 |`wis2downloader_downloads_bytes_total`
@@ -483,6 +483,14 @@ All error responses follow this format:
 |"queue must be one of: high_priority, large_files, small_files"
 |Unknown queue name
 
+|400
+|"filter ...", "rule {i}: ..."
+|Filter is malformed or over a limit (the message names the rule and the problem)
+
+|413
+|"Request body larger than 1 MiB"
+|Request body over 1 MiB
+
 |404
 |"Subscription '{id}' not found"
 |UUID does not exist
@@ -524,7 +532,7 @@ Full subscription record as stored and returned by the API.
 
 |`credentials`
 |object \| null
-|Credentials used for downloading. Secrets are redacted in responses.
+|Credentials used for downloading, sent only over https. Secrets are redacted in responses.
 
 |`queue`
 |string

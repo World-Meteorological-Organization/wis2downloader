@@ -184,7 +184,7 @@ La vista *Suscripción manual* (kbd:[Alt+4]) incluye una sección de autenticaci
 |Token (enviado como `Authorization: Bearer <token>`)
 |===
 
-NOTE: Las credenciales se almacenan en Valkey y se envían con cada solicitud de descarga de la suscripción. La contraseña y el token se ocultan en las respuestas de la API.
+NOTE: Las credenciales se almacenan en Valkey y se envían con cada solicitud de descarga de la suscripción. La contraseña y el token se ocultan en las respuestas de la API. Las credenciales solo se envían por https: si el enlace de descarga es http, la descarga falla con `InsecureCredentialsError`.
 
 === Gestión de suscripciones
 
@@ -392,7 +392,7 @@ Las suscripciones que descargan desde fuentes protegidas por contraseña o token
 }
 ----
 
-NOTE: La API oculta los secretos en las respuestas — `password` se omite y `token` se reemplaza por `***`. Las credenciales completas se almacenan en Valkey y se usan solo durante la descarga.
+NOTE: La API oculta los secretos en las respuestas — `password` se omite y `token` se reemplaza por `***`. Las credenciales completas se almacenan en Valkey y se usan solo durante la descarga. Las credenciales solo se envían por https: si el enlace de descarga es http, la descarga falla con `InsecureCredentialsError`.
 
 [[Filtrado]]
 == Filtrado
@@ -453,6 +453,8 @@ Cada regla requiere:
 |===
 
 Si ninguna regla coincide, el resultado predeterminado es **accept**.
+
+La API rechaza (HTTP 400) los filtros mal formados o que superan estos límites: 100 reglas, 500 condiciones, 10 niveles de anidamiento y patrones `regex` de 500 caracteres, que deben compilar. El cuerpo de las solicitudes está limitado a 1 MiB.
 
 === Comportamiento predeterminado (sin filtro)
 
@@ -792,7 +794,7 @@ NOTE: La fecha del directorio refleja cuándo llegó el archivo, no cuándo se p
 
 === Nomenclatura de archivos
 
-Los archivos conservan sus nombres originales de la URL de descarga. Si ya existe un archivo con el mismo nombre y no es una actualización, la descarga se omite.
+Los archivos se nombran con la última parte de su `data_id`, por lo que el nombre es el mismo sea cual sea la caché que sirvió el archivo. Los caracteres distintos de letras ASCII, dígitos, `.`, `_`, `-` y `+` se convierten en `_`, se eliminan los puntos iniciales y los nombres se limitan a 200 caracteres. Una extensión ausente se toma de la URL de descarga o, si no, del tipo de medio detectado; sin `data_id`, se usa el nombre de la URL. Si otra notificación ya guardó un archivo con ese nombre, el nuevo archivo se guarda como `<nombre>.<id>.<ext>`, donde `<id>` se deriva de su `data_id`. Un archivo idéntico al ya guardado se omite. Una actualización solo reemplaza el archivo guardado para el mismo `data_id` (recordado durante `VALKEY_TTL_SECONDS`).
 
 === Ver descargas
 

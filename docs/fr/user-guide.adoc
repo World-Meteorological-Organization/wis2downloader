@@ -191,7 +191,7 @@ La vue *Abonnement manuel* (kbd:[Alt+4]) inclut une section d'authentification p
 |Jeton (envoyé en tant que `Authorization: Bearer <token>`)
 |===
 
-NOTE: Les identifiants sont stockés dans Valkey et envoyés avec chaque requête de téléchargement de l'abonnement. Le mot de passe et le jeton sont masqués dans les réponses de l'API.
+NOTE: Les identifiants sont stockés dans Valkey et envoyés avec chaque requête de téléchargement de l'abonnement. Le mot de passe et le jeton sont masqués dans les réponses de l'API. Les identifiants ne sont envoyés qu'en https : si le lien de téléchargement est en http, le téléchargement échoue avec `InsecureCredentialsError`.
 
 === Gestion des abonnements
 
@@ -399,7 +399,7 @@ Les abonnements téléchargeant depuis des sources protégées par mot de passe 
 }
 ----
 
-NOTE: L'API masque les secrets dans les réponses — `password` est omis et `token` est remplacé par `***`. Les identifiants complets sont stockés dans Valkey et utilisés uniquement lors du téléchargement.
+NOTE: L'API masque les secrets dans les réponses — `password` est omis et `token` est remplacé par `***`. Les identifiants complets sont stockés dans Valkey et utilisés uniquement lors du téléchargement. Les identifiants ne sont envoyés qu'en https : si le lien de téléchargement est en http, le téléchargement échoue avec `InsecureCredentialsError`.
 
 [[Filtrage]]
 == Filtrage
@@ -460,6 +460,8 @@ Chaque règle nécessite :
 |===
 
 Si aucune règle ne correspond, le résultat par défaut est **accept**.
+
+L'API rejette (HTTP 400) les filtres mal formés ou qui dépassent ces limites : 100 règles, 500 conditions, 10 niveaux d'imbrication, et des motifs `regex` de 500 caractères, qui doivent compiler. Le corps des requêtes est limité à 1 Mio.
 
 === Comportement par défaut (sans filtre)
 
@@ -799,7 +801,7 @@ NOTE: La date du répertoire reflète la date d'arrivée du fichier, et non la d
 
 === Nommage des fichiers
 
-Les fichiers conservent leur nom original depuis l'URL de téléchargement. Si un fichier portant le même nom existe déjà et n'est pas une mise à jour, le téléchargement est ignoré.
+Les fichiers sont nommés d'après la dernière partie de leur `data_id` : le nom est donc le même quel que soit le cache qui a servi le fichier. Les caractères autres que les lettres ASCII, les chiffres, `.`, `_`, `-` et `+` deviennent `_`, les points initiaux sont supprimés et les noms sont limités à 200 caractères. Une extension manquante est prise de l'URL de téléchargement, sinon du type de média détecté ; sans `data_id`, le nom de l'URL est utilisé. Si une autre notification a déjà enregistré un fichier de ce nom, le nouveau fichier est enregistré sous `<nom>.<id>.<ext>`, où `<id>` est dérivé de son `data_id`. Un fichier identique à celui déjà enregistré est ignoré. Une mise à jour ne remplace que le fichier enregistré pour le même `data_id` (mémorisé pendant `VALKEY_TTL_SECONDS`).
 
 === Consultation des téléchargements
 

@@ -4,9 +4,9 @@
 # local Mosquitto broker instead of the real WIS2 Global Brokers.
 services:
   valkey:
-    command: valkey-server --requirepass ci_test_password --appendonly yes --protected-mode no
+    command: valkey-server --requirepass ci_test_password --appendonly yes --protected-mode yes
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     logging:
       driver: json-file
       options:
@@ -53,12 +53,12 @@ services:
       start_period: 5s
 
   # Redirect subscriber-france to the local Mosquitto broker instead of the
-  # real WIS2 Global Broker. Plain TCP on port 1883, no TLS (subscriber.py
-  # only enables TLS for ports 443 and 8883).
+  # real WIS2 Global Broker. Plain TCP on port 1883, so TLS is turned off.
   subscriber-france:
     environment:
       GLOBAL_BROKER_HOST: mosquitto
       GLOBAL_BROKER_PORT: 1883
+      GLOBAL_BROKER_TLS: "false"
       GLOBAL_BROKER_USERNAME: ci
       GLOBAL_BROKER_PASSWORD: ci
       MQTT_PROTOCOL: tcp

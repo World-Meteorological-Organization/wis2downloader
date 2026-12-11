@@ -82,7 +82,7 @@ IMPORTANT: Antes de desplegar en producción, debe configurar estos ajustes de s
 El archivo `.env` contiene credenciales sensibles. Asegúrese de que:
 
 * No esté versionado (agréguelo a `.gitignore`)
-* Solo sea legible por el usuario de despliegue (`chmod 600 .env`)
+* Solo sea legible por el usuario de despliegue (`chmod 600 .env`, aplicado por `setup.sh`)
 * Esté respaldado de forma segura
 
 ==== Control de acceso
@@ -325,6 +325,11 @@ docker compose logs -f subscriber
 |`443`
 |Puerto del bróker
 
+|`GLOBAL_BROKER_TLS`
+|boolean
+|`true`
+|Usa TLS con verificación del certificado en cualquier puerto. Use `false` solo para un bróker local sin TLS (p. ej. un bróker de pruebas).
+
 |`GLOBAL_BROKER_USERNAME`
 |string
 |`everyone`
@@ -380,7 +385,17 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|Expiración del bloqueo para prevención de descargas concurrentes
+|Expiración del bloqueo para prevención de descargas concurrentes (segundos); se eleva al menos a `DOWNLOAD_MAX_SECONDS` + 120 para cubrir la descarga más larga
+
+|`VALKEY_MAXMEMORY`
+|string
+|`3gb`
+|Límite de memoria de Valkey (`maxmemory`, p. ej. `3gb`). Valkey rechaza escrituras al alcanzarlo, así que dimensiónelo según la acumulación esperada
+
+|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
+|integer
+|`80`
+|Los suscriptores descartan nuevas notificaciones mientras el uso de memoria de Valkey sea igual o superior a este porcentaje de `VALKEY_MAXMEMORY`, para dejar espacio a bloqueos, deduplicación y suscripciones; el encolado se reanuda cuando baja (`0` = desactivado)
 |===
 
 ==== Configuración de Celery
@@ -408,7 +423,24 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |Permite descargas desde direcciones privadas, de loopback y link-local (p. ej. una caché en una red local). Las descargas bloqueadas fallan con `BlockedAddressError`.
+
+|`DOWNLOAD_MAX_BYTES`
+|integer
+|`10737418240`
+|Tamaño máximo de una descarga en bytes (`0` = sin límite). Una descarga también se detiene cuando supera en más de un 5 % (al menos 64 KiB) la `length` declarada en el enlace. Las descargas demasiado grandes fallan con `DownloadTooLargeError`.
+
+|`DOWNLOAD_MIN_FREE_BYTES`
+|integer
+|`1073741824`
+|Espacio libre en disco (bytes) que se debe conservar. Las descargas que lo reducirían por debajo fallan con `InsufficientDiskSpaceError`.
+
+|`DOWNLOAD_REQUIRE_INTEGRITY`
+|boolean
+|`false`
+|Omite las notificaciones sin `properties.integrity` (`MissingIntegrityError`). Con `false`, esos archivos se guardan sin verificar y se cuentan con `verified="false"` en `wis2downloader_downloads_total`.
 |===
+
+El contenido incrustado en una notificación (`properties.content`) se usa en lugar del enlace, hasta `DOWNLOAD_MAX_BYTES`. Las notificaciones con contenido incrustado pero sin enlace se guardan con la última parte de su `data_id`. Si el contenido no es válido, se usa el enlace si existe.
 
 [[container-memory-limits]]
 ==== Límites de memoria de los contenedores
@@ -605,7 +637,7 @@ NOTE: Las métricas se almacenan de forma atómica en Valkey usando `HINCRBYFLOA
 
 |`wis2downloader_downloads_total`
 |Counter
-|Archivos descargados correctamente (etiquetas: cache, media_type)
+|Archivos descargados correctamente (etiquetas: cache, media_type, verified)
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -622,6 +654,10 @@ NOTE: Las métricas se almacenan de forma atómica en Valkey usando `HINCRBYFLOA
 |`wis2downloader_queue_errors_total`
 |Counter
 |Fallos al encolar una tarea Celery desde el suscriptor (etiquetas: broker)
+
+|`wis2downloader_notifications_dropped_total`
+|Counter
+|Notificaciones descartadas por el suscriptor antes de encolarlas (etiquetas: broker, reason: `valkey_memory`, `invalid_json`)
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -699,6 +735,8 @@ docker compose logs -f -t subscriber
 ----
 
 Los registros también son recopilados por Loki y consultables en Grafana.
+
+Para reducir el volumen de registros, los workers de descarga no escriben las líneas de Celery `Task ... received`, `succeeded` ni `retry` de las descargas. Las descargas fallidas y los reintentos HTTP se registran como advertencias, y los totales están en las métricas.
 
 == Mantenimiento
 

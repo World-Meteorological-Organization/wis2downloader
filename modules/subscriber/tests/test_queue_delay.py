@@ -26,6 +26,7 @@ def _subscriber(queue_delay):
     sub = Subscriber.__new__(Subscriber)
     sub.host = "gb.example"
     sub.queue_delay = queue_delay
+    sub.memory_guard = subscriber_module.ValkeyMemoryGuard(0)
     sub.active_subscriptions = {TOPIC: {"pattern": TOPIC, "subscriptions": {"s1": {"id": "s1", "save_path": "x"}}}}
     return sub
 

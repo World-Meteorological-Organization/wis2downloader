@@ -1,32 +1,36 @@
 import logging
 
-from task_manager.worker import OmitReturnValue
+import pytest
+from celery.app.trace import LOG_FAILURE, LOG_RECEIVED, LOG_RETRY, LOG_SUCCESS
 
-LOG_SUCCESS = "Task %(name)s[%(id)s] succeeded in %(runtime)ss: %(return_value)s"
+from task_manager.worker import DropRoutineLines
 
-
-def _record(name):
-    args = {'id': 'abc', 'name': name, 'return_value': "{'id': 'x'}", 'runtime': 0.1}
-    return logging.LogRecord('celery.app.trace', logging.INFO, __file__, 1, LOG_SUCCESS, (args,), None)
-
-
-def test_download_task_return_value_omitted():
-    record = _record('task_manager.tasks.wis2.download_from_wis2')
-
-    assert OmitReturnValue().filter(record)
-    assert record.getMessage() == (
-        "Task task_manager.tasks.wis2.download_from_wis2[abc] succeeded in 0.1s: <omitted>")
+DOWNLOAD = 'task_manager.tasks.wis2.download_from_wis2'
+OTHER = 'task_manager.tasks.scheduled_tasks.clean_directory'
 
 
-def test_other_task_unchanged():
-    record = _record('task_manager.tasks.scheduled_tasks.clean_directory')
+def _record(msg, name):
+    args = {'id': 'abc', 'name': name, 'return_value': "{'id': 'x'}", 'runtime': 0.1,
+            'exc': 'boom', 'description': 'raised unexpected'}
+    return logging.LogRecord('celery', logging.INFO, __file__, 1, msg, (args,), None)
 
-    assert OmitReturnValue().filter(record)
-    assert record.getMessage().endswith(": {'id': 'x'}")
+
+@pytest.mark.parametrize('msg', [LOG_RECEIVED, LOG_SUCCESS, LOG_RETRY])
+def test_download_task_routine_lines_dropped(msg):
+    assert not DropRoutineLines().filter(_record(msg, DOWNLOAD))
 
 
-def test_non_mapping_args_unchanged():
-    record = logging.LogRecord('celery.app.trace', logging.INFO, __file__, 1, "x %s", ('y',), None)
+@pytest.mark.parametrize('msg', [LOG_RECEIVED, LOG_SUCCESS, LOG_RETRY])
+def test_other_task_kept(msg):
+    assert DropRoutineLines().filter(_record(msg, OTHER))
 
-    assert OmitReturnValue().filter(record)
+
+def test_download_task_failure_kept():
+    assert DropRoutineLines().filter(_record(LOG_FAILURE, DOWNLOAD))
+
+
+def test_non_mapping_args_kept():
+    record = logging.LogRecord('celery', logging.INFO, __file__, 1, "x %s", ('y',), None)
+
+    assert DropRoutineLines().filter(record)
     assert record.getMessage() == "x y"

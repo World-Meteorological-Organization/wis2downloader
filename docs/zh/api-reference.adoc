@@ -415,7 +415,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |成功下载的文件数
 
 |`wis2downloader_downloads_bytes_total`
@@ -490,6 +490,14 @@ GET /swagger
 |"queue must be one of: high_priority, large_files, small_files"
 |未知队列名称
 
+|400
+|"filter ...", "rule {i}: ..."
+|过滤器格式错误或超出限制（消息会指出规则和问题）
+
+|413
+|"Request body larger than 1 MiB"
+|请求体超过 1 MiB
+
 |404
 |"Subscription '{id}' not found"
 |UUID 不存在
@@ -531,7 +539,7 @@ API 存储和返回的完整订阅记录。
 
 |`credentials`
 |对象 \| null
-|用于下载的凭据。密钥在响应中被隐藏。
+|用于下载的凭据，仅通过 https 发送。密钥在响应中被隐藏。
 
 |`queue`
 |string

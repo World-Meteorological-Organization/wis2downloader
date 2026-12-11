@@ -415,7 +415,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |Успешно загруженные файлы
 
 |`wis2downloader_downloads_bytes_total`
@@ -490,6 +490,14 @@ GET /swagger
 |"queue must be one of: high_priority, large_files, small_files"
 |Неизвестное имя очереди
 
+|400
+|"filter ...", "rule {i}: ..."
+|Фильтр некорректен или превышает ограничение (в сообщении указаны правило и проблема)
+
+|413
+|"Request body larger than 1 MiB"
+|Тело запроса больше 1 МиБ
+
 |404
 |"Subscription '{id}' not found"
 |UUID не существует
@@ -531,7 +539,7 @@ GET /swagger
 
 |`credentials`
 |объект \| null
-|Учётные данные для загрузки. Секреты скрыты в ответах.
+|Учётные данные для загрузки, отправляются только по https. Секреты скрыты в ответах.
 
 |`queue`
 |string

@@ -2,16 +2,20 @@ import base64
 from celery.exceptions import MaxRetriesExceededError, Retry
 from celery.utils.log import get_task_logger
 import datetime as dt
+import filecmp
 from functools import wraps
 import importlib
 import ipaddress
 import magic
 import mimetypes
 import os
+import re
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import urllib3
+from uuid import uuid4
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 from urllib.parse import urlsplit
@@ -33,21 +37,44 @@ STATUS_PENDING = "PENDING"
 STATUS_VALID_CONDITIONS = [STATUS_SUCCESS, STATUS_FAILED, STATUS_SKIPPED, STATUS_PENDING]
 try:
     VALKEY_TTL_SECONDS = int(os.getenv("VALKEY_TTL_SECONDS", 3600))
-    LOCK_EXPIRE = int(os.getenv("VALKEY_MESSAGE_LOCK", 300))
     # Celery time limits are not enforced by the threads pool, so downloads enforce their own
     DOWNLOAD_MAX_SECONDS = int(os.getenv("DOWNLOAD_MAX_SECONDS", 1800))
+    # The lock must outlive the longest download: the deadline is checked per chunk and a read may block 60 s more
+    LOCK_EXPIRE = max(int(os.getenv("VALKEY_MESSAGE_LOCK", 300)), DOWNLOAD_MAX_SECONDS + 120)
+    DOWNLOAD_MAX_BYTES = int(os.getenv("DOWNLOAD_MAX_BYTES", 10 * 1024 ** 3))  # 0 = no limit, default 10 GB
+    DOWNLOAD_MIN_FREE_BYTES = int(os.getenv("DOWNLOAD_MIN_FREE_BYTES", 1024 ** 3))  # 1GB
 except Exception as e:
     LOGGER.error(f"Error getting environment variables {e}")
     raise e
 CACHE_EXCLUDE_LIST = [x.strip() for x in os.getenv("GC_EXCLUDE", "").split(",") if x.strip()]
 
+# A copy waiting for the lock retries this often until the lock could have expired
+LOCK_RETRY_SECONDS = 30
+# Delete the lock only if this worker still holds it
+_RELEASE_LOCK = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
+
+
+def _release_lock(valkey_client, key: str, token: str) -> None:
+    try:
+        valkey_client.eval(_RELEASE_LOCK, 1, key, token)
+    except Exception as e:
+        LOGGER.error("Could not release lock %s: %s", key, e)
+
+
 ALLOWED_HASH_METHODS = ("sha256", "sha384", "sha512", "sha3_256",
                         "sha3_384", "sha3_512")
 
 RETRYABLE_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
+HTTP_MAX_RETRIES = 5
 
 # Opt-in for deployments that download from caches on private networks
 DOWNLOAD_ALLOW_PRIVATE_ADDRESSES = os.getenv("DOWNLOAD_ALLOW_PRIVATE_ADDRESSES", "false").lower() == "true"
+# Skip notifications without properties.integrity instead of saving them unverified
+DOWNLOAD_REQUIRE_INTEGRITY = os.getenv("DOWNLOAD_REQUIRE_INTEGRITY", "false").lower() == "true"
+# Allowance over the declared link length: 5%, at least 64 KiB
+_LENGTH_TOLERANCE_MIN = 64 * 1024
+# Embedded gzip content is inflated to disk this many bytes at a time
+_INFLATE_CHUNK = 1024 * 1024
 
 
 class BlockedAddressError(Exception):
@@ -90,7 +117,8 @@ class _PublicHTTPSConnectionPool(HTTPSConnectionPool):
     ConnectionCls = _PublicHTTPSConnection
 
 
-_pool = urllib3.PoolManager()
+# Keep an idle connection per download thread (worker concurrency is at most 24); the default keeps 1
+_pool = urllib3.PoolManager(maxsize=32)
 _pool.pool_classes_by_scheme = {"http": _PublicHTTPConnectionPool, "https": _PublicHTTPSConnectionPool}
 hash_module = importlib.import_module("hashlib")
 
@@ -142,10 +170,9 @@ DEFAULT_FILTER = {
 }
 
 
-def set_status(key, type, status, pubtime=None):
+def set_status(key, type, status, pubtime=None, path=None):
     if key in (None, ''):
-        LOGGER.warning("No key provided")
-        return
+        return  # e.g. no integrity hash: nothing to track
     if type not in ('by-msg-id', 'by-hash', 'by-data-id'):
         LOGGER.warning(f"Invalid type {type}")
         return
@@ -155,6 +182,8 @@ def set_status(key, type, status, pubtime=None):
     fields = {'status': status}
     if pubtime:
         fields['pubtime'] = pubtime
+    if path:
+        fields['path'] = path
 
     try:
         valkey_client = get_valkey_client()
@@ -171,6 +200,16 @@ def get_pubtime(data_id):
         return value.decode('utf-8') if value else None
     except Exception as e:
         LOGGER.error(f"Valkey error in get_pubtime: {e}")
+        return None
+
+
+def get_saved_path(data_id):
+    """Return the path last saved for data_id (kept for VALKEY_TTL_SECONDS)."""
+    try:
+        value = get_valkey_client().hget(f"{TRACKER}:by-data-id:{data_id}", 'path')
+        return value.decode('utf-8') if value else None
+    except Exception as e:
+        LOGGER.error(f"Valkey error in get_saved_path: {e}")
         return None
 
 
@@ -228,48 +267,162 @@ def guess_file_type(data):
     return mime, ext
 
 
-def _decode_content(content: dict | None) -> bytes | None:
-    """Decode WNM properties.content (utf-8, base64 or gzip). None if absent or invalid."""
+def _inflate(data: bytes):
+    """Yield gzip-decompressed *data* in chunks of at most _INFLATE_CHUNK bytes."""
+    decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    while not decompressor.eof:
+        chunk = decompressor.decompress(data, _INFLATE_CHUNK)
+        data = decompressor.unconsumed_tail
+        if not chunk and not data:
+            break
+        yield chunk
+    if not decompressor.eof:
+        raise ValueError("incomplete gzip stream")
+
+
+def _write_embedded_content(content: dict | None, dest_path: str, hasher,
+                            limit: int | None) -> tuple[int, str] | None:
+    """Decode WNM properties.content (utf-8, base64 or gzip) into *dest_path*, updating *hasher*.
+
+    gzip is inflated in chunks and stopped once past the declared size (or *limit* when no size is
+    given), so memory stays bounded. size is optional here although the WNM schema requires it.
+    Returns (size, media type), or None if the content is absent or invalid (file and hash then unusable).
+    """
     if not content:
         return None
     encoding, value, size = content.get('encoding'), content.get('value'), content.get('size')
-    if not isinstance(size, int) or size < 0:
-        LOGGER.warning("Embedded content has invalid size %r, using download link", size)
+    encoding = encoding.lower() if isinstance(encoding, str) else encoding  # spec text writes UTF-8
+    if size is not None and (not isinstance(size, int) or isinstance(size, bool) or size < 0):
+        LOGGER.warning("Embedded content has invalid size %r", size)
         return None
+    if size is not None and limit is not None and size > limit:
+        LOGGER.warning("Embedded content size %d exceeds DOWNLOAD_MAX_BYTES (%d)", size, limit)
+        return None
+    if not isinstance(value, str):
+        LOGGER.warning("Embedded content value is not a string")
+        return None
+    cap = size if size is not None else limit
+    written, head = 0, b''
     try:
         if encoding == 'utf-8':
-            data = value.encode('utf-8')
+            chunks = iter([value.encode('utf-8')])
         elif encoding == 'base64':
-            data = base64.b64decode(value, validate=True)
+            chunks = iter([base64.b64decode(value, validate=True)])
         elif encoding == 'gzip':
-            # Decompress at most size + 1 bytes so a mismatch is detected without inflating further
-            decompressor = zlib.decompressobj(16 + zlib.MAX_WBITS)
-            data = decompressor.decompress(base64.b64decode(value, validate=True), size + 1)
-            if not decompressor.eof:
-                data = b''
+            chunks = _inflate(base64.b64decode(value, validate=True))
         else:
-            LOGGER.warning("Embedded content has unsupported encoding %r, using download link", encoding)
+            LOGGER.warning("Embedded content has unsupported encoding %r", encoding)
             return None
-    except (AttributeError, ValueError, zlib.error) as e:
-        LOGGER.warning("Could not decode embedded content (%s), using download link", e)
+        with open(dest_path, "wb") as fh:
+            for chunk in chunks:
+                written += len(chunk)
+                if cap is not None and written > cap:
+                    what = "declared size" if size is not None else "limit"
+                    raise ValueError(f"decoded content exceeds {what} {cap}")
+                if len(head) < 8192:
+                    head += chunk[:8192 - len(head)]
+                fh.write(chunk)
+                if hasher is not None:
+                    hasher.update(chunk)
+    except (ValueError, zlib.error) as e:
+        LOGGER.warning("Could not decode embedded content: %s", e)
         return None
-    if len(data) != size:
-        LOGGER.warning("Embedded content size %d does not match declared %d, using download link", len(data), size)
+    if size is not None and written != size:
+        LOGGER.warning("Embedded content size %d does not match declared %d", written, size)
         return None
-    return data
-
-
-def _write_content_to_file(data: bytes, dest_path: str, hasher) -> tuple[int, str]:
-    with open(dest_path, "wb") as fh:
-        fh.write(data)
-    if hasher is not None:
-        hasher.update(data)
-    mime_type, _ = guess_file_type(data[:8192])
-    return len(data), mime_type
+    mime_type, _ = guess_file_type(head)
+    return written, mime_type
 
 
 class DownloadTimeoutError(Exception):
     pass
+
+
+class DownloadTooLargeError(Exception):
+    pass
+
+
+def _declared_length(value) -> int | None:
+    """The link's length if it is a non-negative integer, else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _size_limit(expected_length: int | None) -> int | None:
+    """Byte limit for one download: DOWNLOAD_MAX_BYTES, tightened by the declared length."""
+    limit = DOWNLOAD_MAX_BYTES or None
+    if expected_length is not None:
+        allowed = expected_length + max(expected_length // 20, _LENGTH_TOLERANCE_MIN)
+        limit = allowed if limit is None else min(limit, allowed)
+    return limit
+
+
+def _has_free_space(directory: Path, needed: int) -> bool:
+    """True if *needed* bytes fit while keeping DOWNLOAD_MIN_FREE_BYTES free."""
+    return shutil.disk_usage(directory).free - needed >= DOWNLOAD_MIN_FREE_BYTES
+
+
+_UNSAFE_NAME_CHARS = re.compile(r'[^A-Za-z0-9._+-]')
+# Leaves room for the collision suffix (_alt_path) within the usual 255-byte limit
+MAX_NAME_LENGTH = 200
+
+
+def _clean_name(name: str) -> str:
+    """Keep [A-Za-z0-9._+-] (others become _), no leading dot, at most MAX_NAME_LENGTH (extension kept)."""
+    name = _UNSAFE_NAME_CHARS.sub('_', name).lstrip('.')
+    if len(name) > MAX_NAME_LENGTH:
+        stem, ext = os.path.splitext(name)
+        ext = ext[:20]
+        name = stem[:MAX_NAME_LENGTH - len(ext)] + ext
+    return name
+
+
+def _file_name(data_id: str | None, download_url: str | None) -> str:
+    """Saved file name: the last part of data_id, the same from every cache and broker.
+
+    An extension missing from data_id is taken from the URL; the URL name is used only without a data_id.
+    Returns '' when neither gives a name.
+    """
+    url_name = _clean_name(os.path.basename(urlsplit(download_url).path)) if download_url else ''
+    name = _clean_name((data_id or '').rstrip('/').rsplit('/', 1)[-1])
+    if not name:
+        return url_name
+    if not os.path.splitext(name)[1] and os.path.splitext(url_name)[1]:
+        name += os.path.splitext(url_name)[1]
+    return name
+
+
+def _alt_path(path: Path, data_id: str) -> Path:
+    """Name owned by data_id, used when another notification holds *path*."""
+    tag = hash_module.sha256(data_id.encode()).hexdigest()[:12]
+    return path.with_name(f"{path.stem}.{tag}{path.suffix}")
+
+
+def _save_file(tmp_path: str, path: Path, data_id: str | None, overwrite: bool) -> tuple[Path | None, str | None]:
+    """Move *tmp_path* into place; returns (saved path, None) or (None, reason it was not saved).
+
+    *path* (the URL basename) is replaced only by an update for the data_id that saved it.
+    If another notification holds it, the file is saved under _alt_path instead.
+    """
+    owned_primary = bool(data_id) and get_saved_path(data_id) == str(path)
+    candidates = [(path, owned_primary)]
+    if data_id:
+        candidates.append((_alt_path(path, data_id), True))
+    for candidate, owned in candidates:
+        if overwrite and owned:
+            os.replace(tmp_path, candidate)
+            return candidate, None
+        try:
+            os.link(tmp_path, candidate)
+            Path(tmp_path).unlink(missing_ok=True)
+            return candidate, None
+        except FileExistsError:
+            if filecmp.cmp(tmp_path, candidate, shallow=False):
+                Path(tmp_path).unlink(missing_ok=True)
+                return None, f"Identical file already saved as {candidate}"
+    Path(tmp_path).unlink(missing_ok=True)
+    return None, f"A different file is already saved as {candidates[-1][0]}"
 
 
 def _stream_response_to_file(
@@ -278,6 +431,7 @@ def _stream_response_to_file(
     hasher,
     download_url: str,
     deadline: float | None = None,
+    limit: int | None = None,
 ) -> tuple[int, str]:
     """Stream *response* body to *dest_path*.
 
@@ -287,6 +441,7 @@ def _stream_response_to_file(
 
     Returns (total_bytes_written, detected_mime_type).
     Raises DownloadTimeoutError if time.monotonic() passes *deadline*,
+    DownloadTooLargeError once more than *limit* (decoded) bytes arrive,
     OSError on disk errors or urllib3 exceptions on network errors.
     The caller is responsible for calling response.release_conn().
     """
@@ -301,6 +456,8 @@ def _stream_response_to_file(
                 raise DownloadTimeoutError(f"Download time limit exceeded after {actual_size} bytes")
             if not chunk:
                 continue
+            if limit is not None and actual_size + len(chunk) > limit:
+                raise DownloadTooLargeError(f"Download exceeded {limit} bytes")
             if first_chunk:
                 mime_type, _ = guess_file_type(chunk[:8192])
                 first_chunk = False
@@ -366,7 +523,7 @@ def metrics_collector(func):
 
     Metrics collected:
     - wis2downloader_notifications_total: Count by status (success/failed/skipped)
-    - wis2downloader_downloads_total: Successful downloads by cache and media_type
+    - wis2downloader_downloads_total: Successful downloads by cache, media_type and verified
     - wis2downloader_downloads_bytes_total: Bytes downloaded by cache and media_type
     - wis2downloader_skipped_total: Skipped notifications by reason
     - wis2downloader_failed_total: Failed downloads by cache and reason
@@ -376,7 +533,7 @@ def metrics_collector(func):
     def wrapper(*args, **kwargs):
         result = func(*args, **kwargs)
 
-        # Celery's success line omits the result (worker.OmitReturnValue); keep failures visible
+        # Celery's received/success/retry lines are dropped (worker.DropRoutineLines); keep failures visible
         if result.get('status') == STATUS_FAILED:
             LOGGER.warning(
                 "Download failed: %s: %s (id=%s, data_id=%s, cache=%s, url=%s)",
@@ -401,7 +558,8 @@ def metrics_collector(func):
                 incr_counter('failed_total', {'cache': global_cache, 'reason': error_class})
 
             if status_code == STATUS_SUCCESS:
-                incr_counter('downloads_total', {'cache': global_cache, 'media_type': media_type})
+                verified = 'true' if result.get('valid_hash') else 'false'
+                incr_counter('downloads_total', {'cache': global_cache, 'media_type': media_type, 'verified': verified})
                 incr_counter('downloads_bytes_total', {'cache': global_cache, 'media_type': media_type}, file_size)
                 incr_counter('disk_downloads_bytes', {}, file_size)
 
@@ -413,7 +571,8 @@ def metrics_collector(func):
 
 
 # Results are reported via metrics and the tracker, nothing reads them from the result backend
-@app.task(bind=True, ignore_result=True)
+# max_retries=None: each retry path sets its own limit (Celery's default is 3)
+@app.task(bind=True, ignore_result=True, max_retries=None)
 @metrics_collector
 def download_from_wis2(self, job):
     # set up return dict
@@ -514,16 +673,17 @@ def download_from_wis2(self, job):
                 set_status(message_id, 'by-msg-id', STATUS_SKIPPED)
                 return result
 
-    # !! ToDo - the logic here needs checking !!
-    # acquire lock on ID to make sure we only process once.
+    # One worker per file: copies of this notification (e.g. from other brokers) wait, then
+    # see the dedup result. The token makes sure only the holder releases the lock.
     lock_key_identifier = filehash or data_id or message_id
     lock_key = f"wis2:notification:data:lock:{lock_key_identifier}"
+    lock_token = uuid4().hex
     valkey_client = get_valkey_client()
-    lock_acquired = valkey_client.set(lock_key, 1, nx=True, ex=LOCK_EXPIRE)
+    lock_acquired = valkey_client.set(lock_key, lock_token, nx=True, ex=LOCK_EXPIRE)
     if not lock_acquired:  # lock acquired by another worker
-        LOGGER.debug(f"Could not acquire lock for {lock_key_identifier}, retrying in 10 seconds")
+        LOGGER.debug("Could not acquire lock for %s, retrying in %d seconds", lock_key_identifier, LOCK_RETRY_SECONDS)
         try:
-            raise self.retry(countdown=10, max_retries=10)
+            raise self.retry(countdown=LOCK_RETRY_SECONDS, max_retries=-(-LOCK_EXPIRE // LOCK_RETRY_SECONDS))
         except MaxRetriesExceededError:
             result['status'] = STATUS_FAILED
             result['reason'] = f"Could not acquire lock for {lock_key_identifier} after max retries"
@@ -535,20 +695,36 @@ def download_from_wis2(self, job):
     try:
         # Now parse download URL from payload link
         download_url, expected_length, overwrite = _select_download_link(job.get('payload', {}).get('links', {}))
+        expected_length = _declared_length(expected_length)
         result['download_url'] = download_url
+        result['expected_filesize'] = expected_length
 
-        # check we have a download URL
-        if not download_url:
+        # Data embedded in the notification needs no link
+        content = job.get('payload', {}).get('properties', {}).get('content')
+        if not download_url and not content:
             result['status'] = STATUS_SKIPPED
-            result['reason'] = "No download URL in notification message"
+            result['reason'] = "No download URL or embedded content in notification message"
             result['error_class'] = "MissingDownloadURLError"
+            return result
+
+        filename = _file_name(data_id, download_url)
+        if not filename:
+            result['status'] = STATUS_SKIPPED
+            result['reason'] = "No file name in the data_id or download URL"
+            result['error_class'] = "MissingFileNameError"
             return result
 
         # prepare filepath
         today = dt.date.today()
         target_directory = Path(CONTAINER_DATA_PATH) / job.get("target", "") / f"{today:%Y/%m/%d}"
+        # Before mkdir: a symlinked directory below the data root must not lead outside it
+        if not target_directory.resolve().is_relative_to(Path(CONTAINER_DATA_PATH).resolve()):
+            result['status'] = STATUS_FAILED
+            result['reason'] = f"Target directory {target_directory} resolves outside {CONTAINER_DATA_PATH}"
+            result['error_class'] = "InvalidTargetDirectory"
+            LOGGER.error("%s (symlink?)", result['reason'])
+            return result
         target_directory.mkdir(exist_ok=True, parents=True)
-        filename = os.path.basename(urlsplit(download_url).path)
         output_path = target_directory / filename
         # Check for directory traversal
         if target_directory.resolve() != output_path.resolve().parent:
@@ -561,7 +737,7 @@ def download_from_wis2(self, job):
         result['filepath'] = str(output_path)
 
         # extract cache
-        result['global_cache'] = urlsplit(download_url).hostname
+        result['global_cache'] = urlsplit(download_url).hostname if download_url else None
 
         if result['global_cache'] in CACHE_EXCLUDE_LIST:
             result['status'] = STATUS_SKIPPED
@@ -593,53 +769,71 @@ def download_from_wis2(self, job):
             LOGGER.info(f"File {output_path} rejected pre-download: {pre_reason} (filter: {filter_config})")
             return result
 
-        # check if the file exists, if so we have already processed this notification
-        if output_path.exists() and not overwrite:
+        # Skip without downloading when both names this notification could use are taken
+        if (not overwrite and output_path.exists()
+                and (not data_id or _alt_path(output_path, data_id).exists())):
             result['status'] = STATUS_SKIPPED
             result['reason'] = "File already exists and overwrite is not requested"
             result['error_class'] = "FileExistsError"
             LOGGER.debug(f"File {output_path} already exists, skipping")
             return result
 
+        if DOWNLOAD_MAX_BYTES and expected_length is not None and expected_length > DOWNLOAD_MAX_BYTES:
+            result['status'] = STATUS_SKIPPED
+            result['reason'] = f"Declared length {expected_length} exceeds DOWNLOAD_MAX_BYTES ({DOWNLOAD_MAX_BYTES})"
+            result['error_class'] = "DownloadTooLargeError"
+            return result
+
+        if not _has_free_space(target_directory, expected_length or 0):
+            result['status'] = STATUS_FAILED
+            result['reason'] = f"Not enough free disk space (DOWNLOAD_MIN_FREE_BYTES={DOWNLOAD_MIN_FREE_BYTES})"
+            result['error_class'] = "InsufficientDiskSpaceError"
+            return result
+
         # Validate hash method before downloading to avoid wasting bandwidth on
         # an unsupported method.
-        hash_props = job.get('payload', {}).get('properties', {}).get('integrity', {})
-        hash_method = hash_props.get('method', 'sha512')
+        hash_props = job.get('payload', {}).get('properties', {}).get('integrity') or {}
         hash_expected = hash_props.get('value')
+        # Always hash the file: the notification's method, else sha512
+        hash_method = hash_props.get('method') or 'sha512'
         result['hash_method'] = hash_method
         result['expected_hash'] = hash_expected
 
-        hasher = None
-        if hash_method:
-            sanitized_method = hash_method.replace('-', '_')
-            if sanitized_method not in ALLOWED_HASH_METHODS:
-                result['status'] = STATUS_SKIPPED
-                result['reason'] = "Invalid hash method"
-                result['error_class'] = "InvalidHashMethod"
-                LOGGER.warning(
-                    "File %s skipped, invalid hash method '%s'", output_path, sanitized_method)
-                return result
-            hash_fn = getattr(hash_module, sanitized_method, None)
-            if not hash_fn:
-                result['status'] = STATUS_SKIPPED
-                result['reason'] = "Hash method not found"
-                result['error_class'] = "InvalidHashMethod"
-                LOGGER.warning(
-                    "File %s skipped, hash method '%s' not found", output_path, sanitized_method)
-                return result
-            hasher = hash_fn()
+        if not hash_expected and DOWNLOAD_REQUIRE_INTEGRITY:
+            result['status'] = STATUS_SKIPPED
+            result['reason'] = "Notification has no integrity value and DOWNLOAD_REQUIRE_INTEGRITY is set"
+            result['error_class'] = "MissingIntegrityError"
+            return result
+
+        sanitized_method = hash_method.replace('-', '_')
+        if sanitized_method not in ALLOWED_HASH_METHODS:
+            result['status'] = STATUS_SKIPPED
+            result['reason'] = "Invalid hash method"
+            result['error_class'] = "InvalidHashMethod"
+            LOGGER.warning(
+                "File %s skipped, invalid hash method '%s'", output_path, sanitized_method)
+            return result
+        hash_fn = getattr(hash_module, sanitized_method, None)
+        if not hash_fn:
+            result['status'] = STATUS_SKIPPED
+            result['reason'] = "Hash method not found"
+            result['error_class'] = "InvalidHashMethod"
+            LOGGER.warning(
+                "File %s skipped, hash method '%s' not found", output_path, sanitized_method)
+            return result
+        hasher = hash_fn()
 
         # Use data embedded in the notification if valid, otherwise stream the
         # download to a temp file. The hash is computed incrementally and the MIME
         # type is detected from the first chunk.
         result['status'] = STATUS_PENDING
         result['download_start'] = _now_utc_str()
-        content = _decode_content(job.get('payload', {}).get('properties', {}).get('content'))
-        if content is not None:
+        embedded = None
+        if content:
             fh, tmp_path = tempfile.mkstemp(dir=target_directory, prefix='.tmp_')
             os.close(fh)
             try:
-                actual_size, mime_type = _write_content_to_file(content, tmp_path, hasher)
+                embedded = _write_embedded_content(content, tmp_path, hasher, DOWNLOAD_MAX_BYTES or None)
             except OSError as e:
                 Path(tmp_path).unlink(missing_ok=True)
                 result['status'] = STATUS_FAILED
@@ -647,10 +841,30 @@ def download_from_wis2(self, job):
                 result['error_class'] = str(e.__class__.__name__)
                 LOGGER.error("Disk error writing embedded content to %s: %s", tmp_path, e)
                 return result
+            if embedded is None:
+                # Invalid: discard the partial file and hash, then use the link if there is one
+                Path(tmp_path).unlink(missing_ok=True)
+                hasher = hash_fn()
+        if embedded is not None:
+            actual_size, mime_type = embedded
+        elif not download_url:
+            result['status'] = STATUS_FAILED
+            result['reason'] = "Embedded content is invalid and the notification has no download URL"
+            result['error_class'] = "InvalidEmbeddedContentError"
+            return result
+        elif job.get('credentials') and urlsplit(download_url).scheme != 'https':
+            # Never send credentials in clear text (redirects are covered by urllib3, which drops
+            # Authorization when the scheme or host changes)
+            result['status'] = STATUS_FAILED
+            result['reason'] = "Subscription has credentials but the download URL is not https"
+            result['error_class'] = "InsecureCredentialsError"
+            return result
         else:
             deadline = time.monotonic() + DOWNLOAD_MAX_SECONDS
+            limit = _size_limit(expected_length)
             response = None
             tmp_path = None
+            completed = False
             try:
                 try:
                     response = _pool.request(
@@ -686,17 +900,26 @@ def download_from_wis2(self, job):
                     return result
 
                 if response.status != 200:
-                    if response.status in RETRYABLE_HTTP_CODES:
-                        countdown = min(2 ** self.request.retries * 5, 300)
+                    # Counted in the job: Celery's retry counter also includes waits for the lock
+                    http_retries = job.get('_http_retries', 0)
+                    if response.status in RETRYABLE_HTTP_CODES and http_retries < HTTP_MAX_RETRIES:
+                        countdown = min(2 ** http_retries * 5, 300)
                         LOGGER.warning(
                             "HTTP %d from %s, retry %d in %ds",
-                            response.status, result['global_cache'],
-                            self.request.retries + 1, countdown,
+                            response.status, result['global_cache'], http_retries + 1, countdown,
                         )
-                        raise self.retry(countdown=countdown, max_retries=5)
+                        raise self.retry(args=({**job, '_http_retries': http_retries + 1},), countdown=countdown)
                     result['status'] = STATUS_FAILED
                     result['reason'] = f"HTTP {response.status} response from {result['global_cache']}"
                     result['error_class'] = "HTTPError"
+                    return result
+
+                # Content-Length may be absent or wrong; the stream limit is what counts
+                content_length = response.headers.get('Content-Length', '')
+                if limit is not None and content_length.isdigit() and int(content_length) > limit:
+                    result['status'] = STATUS_FAILED
+                    result['reason'] = f"Content-Length {content_length} exceeds limit of {limit} bytes"
+                    result['error_class'] = "DownloadTooLargeError"
                     return result
 
                 # Stream response body to a temp file.
@@ -704,8 +927,14 @@ def download_from_wis2(self, job):
                 os.close(fh)
                 try:
                     actual_size, mime_type = _stream_response_to_file(
-                        response, tmp_path, hasher, download_url, deadline
+                        response, tmp_path, hasher, download_url, deadline, limit
                     )
+                    completed = True
+                except DownloadTooLargeError as e:
+                    result['status'] = STATUS_FAILED
+                    result['reason'] = f"Download from {result['global_cache']} too large: {e}"
+                    result['error_class'] = "DownloadTooLargeError"
+                    return result
                 except DownloadTimeoutError as e:
                     result['status'] = STATUS_FAILED
                     result['reason'] = f"Download from {result['global_cache']} exceeded {DOWNLOAD_MAX_SECONDS}s: {e}"
@@ -730,6 +959,9 @@ def download_from_wis2(self, job):
 
             finally:
                 if response is not None:
+                    if not completed:
+                        # Drop the connection rather than reuse it with an unread (maybe huge) body
+                        response.close()
                     response.release_conn()
                 # Clean up any partial temp file on failure
                 if result.get('status') == STATUS_FAILED and tmp_path:
@@ -739,6 +971,8 @@ def download_from_wis2(self, job):
         result['download_end'] = _now_utc_str()
         result['actual_filesize'] = actual_size
         result['media_type'] = mime_type
+        if expected_length is not None and actual_size != expected_length:
+            LOGGER.warning("Size of %s is %d bytes, link declared %d", download_url, actual_size, expected_length)
 
         # Post-download filter: re-evaluate with full context (media_type and actual size now known).
         post_ctx = MatchContext(
@@ -765,34 +999,36 @@ def download_from_wis2(self, job):
             return result
 
         # Hash verification using the incrementally computed digest.
-        if hasher is not None:
-            hash_base64 = base64.b64encode(hasher.digest()).decode()
-            result['actual_hash'] = hash_base64
-            if hash_expected:
-                result['valid_hash'] = (hash_base64 == hash_expected)
-                if not result['valid_hash']:
-                    Path(tmp_path).unlink(missing_ok=True)
-                    LOGGER.warning("Hash verification failed for %s (%s)", download_url, data_id)
-                    result['status'] = STATUS_SKIPPED
-                    result['reason'] = f"Hash verification failed for {download_url}"
-                    result['error_class'] = "HashVerificationError"
-                    return result
+        hash_base64 = base64.b64encode(hasher.digest()).decode()
+        result['actual_hash'] = hash_base64
+        if hash_expected:
+            result['valid_hash'] = (hash_base64 == hash_expected)
+            if not result['valid_hash']:
+                Path(tmp_path).unlink(missing_ok=True)
+                LOGGER.warning("Hash verification failed for %s (%s)", download_url, data_id)
+                result['status'] = STATUS_SKIPPED
+                result['reason'] = f"Hash verification failed for {download_url}"
+                result['error_class'] = "HashVerificationError"
+                return result
+
+        # Name still without an extension: use the detected media type's
+        if not output_path.suffix and (ext := mimetypes.guess_extension(mime_type or '')):
+            output_path = output_path.with_name(output_path.name + ext)
+            result['filepath'] = str(output_path)
 
         # Atomically move temp file to its final location.
         try:
-            if overwrite:
-                os.replace(tmp_path, output_path)
-            else:
-                try:
-                    os.link(tmp_path, output_path)
-                    Path(tmp_path).unlink(missing_ok=True)
-                except FileExistsError:
-                    Path(tmp_path).unlink(missing_ok=True)
-                    result['status'] = STATUS_SKIPPED
-                    result['reason'] = "File created by another process"
-                    result['error_class'] = "FileExistsError"
-                    LOGGER.debug("File %s already exists (race condition), skipping", output_path)
-                    return result
+            saved_path, not_saved_reason = _save_file(tmp_path, output_path, data_id, overwrite)
+            if saved_path is None:
+                result['status'] = STATUS_SKIPPED
+                result['reason'] = not_saved_reason
+                result['error_class'] = "FileExistsError"
+                LOGGER.debug("%s not saved: %s", download_url, not_saved_reason)
+                return result
+            result['filepath'] = str(saved_path)
+            if saved_path != output_path:
+                LOGGER.info("%s is held by another notification, saved %s as %s",
+                            output_path.name, data_id, saved_path.name)
         except OSError as e:
             Path(tmp_path).unlink(missing_ok=True)
             result['status'] = STATUS_FAILED
@@ -803,17 +1039,14 @@ def download_from_wis2(self, job):
 
         result['save'] = True
         result['status'] = STATUS_SUCCESS
+        if not result['valid_hash']:
+            LOGGER.info("Saved %s without integrity check (no integrity in notification)", result['filepath'])
 
         LOGGER.debug(result)
         return result
 
     except Retry:
         raise
-    except MaxRetriesExceededError:
-        result['status'] = STATUS_FAILED
-        result['reason'] = f"Max retries exceeded for HTTP error from {result['global_cache']}"
-        result['error_class'] = "HTTPError"
-        return result
     except Exception as e:
         LOGGER.error(f"Error processing job {message_id}: {e}", exc_info=True)
         result['status'] = STATUS_FAILED
@@ -823,9 +1056,12 @@ def download_from_wis2(self, job):
 
     finally:
         if lock_acquired:
-            valkey_client.delete(lock_key)
+            _release_lock(valkey_client, lock_key, lock_token)
         final_status = result.get('status', STATUS_FAILED)
         set_status(message_id, 'by-msg-id', final_status)
+        success = final_status == STATUS_SUCCESS
         set_status(data_id, 'by-data-id', final_status,
-                   pubtime=pubtime if final_status == STATUS_SUCCESS else None)
-        set_status(filehash, 'by-hash', final_status)
+                   pubtime=pubtime if success else None,
+                   path=result['filepath'] if success else None)
+        # The notification's hash, else the one computed from the file
+        set_status(filehash or result['actual_hash'], 'by-hash', final_status)

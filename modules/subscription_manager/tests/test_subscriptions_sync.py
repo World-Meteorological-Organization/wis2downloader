@@ -97,3 +97,15 @@ def test_sync_does_nothing_without_file_or_subscriptions(valkey_client, subs_fil
 
     assert not subs_file.exists()
     assert published == []
+
+
+def test_sync_reports_invalid_stored_filters(valkey_client, subs_file, published, caplog):
+    bad = {**SUB, "id": "sub-2", "filter": {"rules": [{"id": "r", "order": 1, "match": {"href": {"regex": "("}},
+                                                       "action": "accept"}]}}
+    _valkey_holds(valkey_client, {"sub-1": SUB, "sub-2": bad})
+
+    app_module.sync_subscriptions_file()
+
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1
+    assert "sub-2" in errors[0] and "invalid 'regex'" in errors[0]

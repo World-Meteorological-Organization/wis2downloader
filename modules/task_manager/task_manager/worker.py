@@ -4,6 +4,7 @@ import os
 import sys
 
 from celery import Celery
+from celery.app.trace import LOG_RECEIVED, LOG_RETRY, LOG_SUCCESS
 
 from shared.logging import setup_logging
 from shared.valkey_client import (VALKEY_HOST, VALKEY_PORT, VALKEY_PASSWORD)
@@ -18,7 +19,7 @@ require_settings('celery-worker', (
     *VALKEY_SETTINGS,
     *(Setting(name, integer=True) for name in (
         'CELERY_BACKEND_DB', 'CELERY_RESULT_DB', 'VALKEY_TTL_SECONDS', 'VALKEY_MESSAGE_LOCK',
-        'DOWNLOAD_MAX_SECONDS', 'DOWNLOAD_CHUNK_SIZE')),
+        'DOWNLOAD_MAX_SECONDS', 'DOWNLOAD_CHUNK_SIZE', 'DOWNLOAD_MAX_BYTES', 'DOWNLOAD_MIN_FREE_BYTES')),
 ))
 
 CELERY_BACKEND_DB = int(os.getenv("CELERY_BACKEND_DB", "0"))
@@ -33,22 +34,21 @@ app = Celery('tasks',
              broker=CELERY_BROKER_URL,
              result_backend=CELERY_RESULT_BACKEND)
 
-QUIET_RESULT_TASKS = frozenset({'task_manager.tasks.wis2.download_from_wis2'})
+QUIET_TASKS = frozenset({'task_manager.tasks.wis2.download_from_wis2'})
 
 
-class OmitReturnValue(logging.Filter):
-    """Drop the return value from Celery's success line for QUIET_RESULT_TASKS."""
+class DropRoutineLines(logging.Filter):
+    """Drop Celery's received, success and retry lines for QUIET_TASKS."""
 
     def filter(self, record):
         args = record.args
-        if isinstance(args, Mapping) and 'return_value' in args and args.get('name') in QUIET_RESULT_TASKS:
-            record.args = {**args, 'return_value': '<omitted>'}
-        return True
+        return not (record.msg in (LOG_RECEIVED, LOG_SUCCESS, LOG_RETRY) and isinstance(args, Mapping)
+                    and args.get('name') in QUIET_TASKS)
 
 
-# The download task returns a ~1 KB record per notification, which floods Loki
-# Add filter to avoid this.
-logging.getLogger('celery.app.trace').addFilter(OmitReturnValue())
+# Lines per notification flood Loki; failures and HTTP retries are logged by the task
+for _name in ('celery.worker.strategy', 'celery.app.trace'):
+    logging.getLogger(_name).addFilter(DropRoutineLines())
 
 app.conf.worker_log_level = os.getenv("LOG_LEVEL", "DEBUG").upper()
 app.conf.result_expires = 300

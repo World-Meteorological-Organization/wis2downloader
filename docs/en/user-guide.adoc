@@ -186,7 +186,7 @@ The *Manual Subscribe* view (kbd:[Alt+4]) includes an authentication section for
 |Token (sent as `Authorization: Bearer <token>`)
 |===
 
-NOTE: Credentials are stored in Valkey and sent with each download request for the subscription. The password and token are redacted in API responses.
+NOTE: Credentials are stored in Valkey and sent with each download request for the subscription. The password and token are redacted in API responses. Credentials are only sent over https: if the download link is plain http, the download fails with `InsecureCredentialsError`.
 
 === Managing Subscriptions
 
@@ -394,7 +394,7 @@ Subscriptions that download from password-protected or token-protected sources a
 }
 ----
 
-NOTE: The API redacts secrets in responses — `password` is omitted and `token` is replaced with `***`. The full credentials are stored in Valkey and used only during download.
+NOTE: The API redacts secrets in responses — `password` is omitted and `token` is replaced with `***`. The full credentials are stored in Valkey and used only during download. Credentials are only sent over https: if the download link is plain http, the download fails with `InsecureCredentialsError`.
 
 [[Filtering]]
 == Filtering
@@ -455,6 +455,8 @@ Each rule requires:
 |===
 
 If no rule matches, the default outcome is **accept**.
+
+The API rejects filters (HTTP 400) that are malformed or exceed these limits: 100 rules, 500 conditions, conditions nested 10 deep, and `regex` patterns of 500 characters, which must compile. Request bodies are limited to 1 MiB.
 
 === Default Behaviour (No Filter)
 
@@ -794,7 +796,7 @@ NOTE: The directory date reflects when the file arrived, not when the data was p
 
 === File Naming
 
-Files retain their original names from the download URL. If a file with the same name already exists and is not an update, the download is skipped.
+Files are named after the last part of their `data_id`, so the name is the same whichever cache served the file. Characters other than ASCII letters, digits, `.`, `_`, `-` and `+` become `_`, leading dots are removed and names are limited to 200 characters. A missing extension is taken from the download URL, or else from the detected media type; without a `data_id`, the name in the URL is used. If another notification has already saved a file with that name, the new file is saved as `<name>.<id>.<ext>`, where `<id>` is derived from its `data_id`. A file identical to the one already saved is skipped. An update replaces only the file saved for the same `data_id` (remembered for `VALKEY_TTL_SECONDS`).
 
 === Viewing Downloads
 

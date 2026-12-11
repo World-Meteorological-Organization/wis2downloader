@@ -89,7 +89,7 @@ IMPORTANT: 在部署到生产环境之前，必须在 `.env` 文件中配置以�
 `.env` 文件包含敏感凭据。请确保：
 
 * 不提交到版本控制（添加到 `.gitignore`）
-* 只有部署用户可读（`chmod 600 .env`）
+* 只有部署用户可读（`chmod 600 .env`，由 `setup.sh` 设置）
 * 安全备份
 
 ==== 访问控制
@@ -332,6 +332,11 @@ docker compose logs -f subscriber
 |`443`
 |代理端口
 
+|`GLOBAL_BROKER_TLS`
+|boolean
+|`true`
+|在任何端口上使用 TLS 并验证证书。仅对不支持 TLS 的本地代理（例如测试代理）设为 `false`。
+
 |`GLOBAL_BROKER_USERNAME`
 |string
 |`everyone`
@@ -387,7 +392,17 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|防止并发下载的锁过期时间
+|防止并发下载的锁过期时间（秒）；至少为 `DOWNLOAD_MAX_SECONDS` + 120，以覆盖最长的下载
+
+|`VALKEY_MAXMEMORY`
+|string
+|`3gb`
+|Valkey 内存上限（`maxmemory`，例如 `3gb`）。达到上限后 Valkey 拒绝写入，请按预期积压量设置
+
+|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
+|integer
+|`80`
+|当 Valkey 内存使用达到或超过 `VALKEY_MAXMEMORY` 的此百分比时，订阅者丢弃新通知，为锁、去重和订阅保留空间；回落到该值以下后恢复入队（`0` = 关闭）
 |===
 
 ==== Celery 设置
@@ -415,7 +430,24 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |允许从私有、回环和链路本地地址下载（例如本地网络上的缓存）。被阻止的下载以 `BlockedAddressError` 失败。
+
+|`DOWNLOAD_MAX_BYTES`
+|integer
+|`10737418240`
+|单个下载的最大字节数（`0` = 不限制）。下载超过链接声明的 `length` 5% 以上（至少 64 KiB）时也会停止。过大的下载以 `DownloadTooLargeError` 失败。
+
+|`DOWNLOAD_MIN_FREE_BYTES`
+|integer
+|`1073741824`
+|需保留的磁盘可用空间（字节）。会使可用空间低于此值的下载以 `InsufficientDiskSpaceError` 失败。
+
+|`DOWNLOAD_REQUIRE_INTEGRITY`
+|boolean
+|`false`
+|跳过没有 `properties.integrity` 的通知（`MissingIntegrityError`）。为 `false` 时，这些文件不经校验保存，并在 `wis2downloader_downloads_total` 中以 `verified="false"` 计数。
 |===
+
+通知中嵌入的内容（`properties.content`）会代替链接使用，上限为 `DOWNLOAD_MAX_BYTES`。有嵌入内容但没有链接的通知以其 `data_id` 的最后一段作为文件名保存。内容无效时，如有链接则改用链接。
 
 [[container-memory-limits]]
 ==== 容器内存限制
@@ -612,7 +644,7 @@ NOTE: 指标使用 `HINCRBYFLOAT` 原子操作存储在 Valkey 中，并以 Prom
 
 |`wis2downloader_downloads_total`
 |Counter
-|成功下载的文件数（标签：cache, media_type）
+|成功下载的文件数（标签：cache, media_type, verified）
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -629,6 +661,10 @@ NOTE: 指标使用 `HINCRBYFLOAT` 原子操作存储在 Valkey 中，并以 Prom
 |`wis2downloader_queue_errors_total`
 |Counter
 |订阅者将 Celery 任务入队失败的次数（标签：broker）
+
+|`wis2downloader_notifications_dropped_total`
+|Counter
+|订阅者在入队前丢弃的通知（标签：broker、reason：`valkey_memory`、`invalid_json`）
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -706,6 +742,8 @@ docker compose logs -f -t subscriber
 ----
 
 日志也由 Loki 收集，可在 Grafana 中查询。
+
+为减少日志量，下载 worker 不会为下载任务写入 Celery 的 `Task ... received`、`succeeded` 或 `retry` 行。下载失败和 HTTP 重试会以警告级别记录，总数可在指标中查看。
 
 == 维护
 

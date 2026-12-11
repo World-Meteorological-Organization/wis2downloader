@@ -417,7 +417,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |الملفات المُنزَّلة بنجاح
 
 |`wis2downloader_downloads_bytes_total`
@@ -492,6 +492,14 @@ GET /swagger
 |"queue must be one of: high_priority, large_files, small_files"
 |اسم قائمة انتظار غير معروف
 
+|400
+|"filter ...", "rule {i}: ..."
+|الفلتر غير صالح أو يتجاوز حدًا (تذكر الرسالة القاعدة والمشكلة)
+
+|413
+|"Request body larger than 1 MiB"
+|جسم الطلب أكبر من 1 ميبيبايت
+
 |404
 |"Subscription '{id}' not found"
 |UUID غير موجود
@@ -533,7 +541,7 @@ GET /swagger
 
 |`credentials`
 |كائن \| null
-|بيانات الاعتماد المستخدمة للتنزيل. تُخفى الأسرار في الاستجابات.
+|بيانات الاعتماد المستخدمة للتنزيل، وتُرسَل عبر https فقط. تُخفى الأسرار في الاستجابات.
 
 |`queue`
 |string

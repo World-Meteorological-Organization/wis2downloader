@@ -128,8 +128,9 @@ services:
     env_file: *default-env
     # AOF only (RDB snapshots disabled to avoid writing the dataset twice); maxmemory caps RAM/disk growth,
     # noeviction because evicting queued tasks would silently drop work
+    # protected-mode yes: the image defaults to no; with it, an empty VALKEY_PASSWORD refuses other containers
     command: ["valkey-server", "--appendonly", "yes", "--save", "", "--maxmemory", "${VALKEY_MAXMEMORY:-3gb}",
-              "--maxmemory-policy", "noeviction", "--protected-mode", "no", "--requirepass", "${VALKEY_PASSWORD}"]
+              "--maxmemory-policy", "noeviction", "--protected-mode", "yes", "--requirepass", "${VALKEY_PASSWORD}"]
     volumes:
       - valkey-data:${CONTAINER_DATA_PATH}
     networks:
