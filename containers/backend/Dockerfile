@@ -15,14 +15,15 @@ RUN apt-get update && \
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
+# Hashed lock (make lock); includes setuptools, which builds the local modules below
 COPY containers/requirements-frozen.txt /tmp/requirements-frozen.txt
-RUN pip install -r /tmp/requirements-frozen.txt
+RUN pip install --require-hashes -r /tmp/requirements-frozen.txt
 
 COPY modules/shared /src/shared
 COPY modules/task_manager /src/task_manager
 COPY modules/subscription_manager /src/subscription_manager
 COPY modules/subscriber /src/subscriber
-RUN pip install --no-deps /src/shared /src/task_manager /src/subscription_manager /src/subscriber && \
+RUN pip install --no-deps --no-build-isolation /src/shared /src/task_manager /src/subscription_manager /src/subscriber && \
     pip uninstall -y pip
 
 # Stage 2: runtime
