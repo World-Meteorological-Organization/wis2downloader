@@ -36,3 +36,19 @@ jobs:
             --max-line-length=120 \
             --exclude=modules/*/build,modules/*/dist,modules/*/*.egg-info \
             --extend-ignore=E501,W503
+
+  lock:
+    name: Lock file up to date
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      # Same pinned uv image and command as a local `make lock`
+      - name: Regenerate containers/requirements-frozen.txt
+        run: make lock
+
+      - name: Fail if it changed
+        run: |
+          git diff --exit-code containers/requirements-frozen.txt \
+            || { echo "::error::requirements-frozen.txt is out of date; run make lock and commit it"; exit 1; }
