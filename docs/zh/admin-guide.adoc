@@ -96,7 +96,7 @@ IMPORTANT: 在部署到生产环境之前，必须在 `.env` 文件中配置以�
 
 WARNING: WIS2 Downloader 在 Web 界面和订阅管理器 REST API 上未实现身份验证或授权。任何能够访问 UI（端口 8080）或 API（端口 5002）的网络用户都可以查看、创建、修改和删除订阅。
 
-在任何其他服务启动之前，`preflight` 服务会检查 `WIS2DOWNLOADER_BIND_ADDRESS`；如果它是公网地址、不是 IP 地址，或是 `0.0.0.0` 但未设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` 或主机有公网地址，则停止整个栈。`docker compose logs preflight` 会显示原因。该检查只针对配置：无法发现被路由器或防火墙从互联网转发的私有地址；在 Docker Desktop 上，它看到的是 Docker 虚拟机而不是计算机本身的接口。
+在任何其他服务启动之前，`preflight` 服务会检查 `WIS2DOWNLOADER_BIND_ADDRESS`；如果它是公网地址、不是 IP 地址，或是 `0.0.0.0` 但未设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` 或主机有公网地址，则停止整个栈。`docker compose logs preflight` 会显示原因。该检查只针对配置：无法发现被路由器或防火墙从互联网转发的私有地址；在 Docker Desktop 上，它看到的是 Docker 虚拟机而不是计算机本身的接口。仅当内部网络使用公网地址段时才设置 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS=true`；此时 `preflight` 日志会显示警告。
 
 在共享或面向互联网的环境中，您必须在网络层面限制访问。推荐的方法：
 
@@ -305,12 +305,17 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|API、UI 和 Grafana 已发布端口监听的主机地址（Prometheus 和 Loki 始终使用 `127.0.0.1`）。必须是 `127.0.0.1` 或主机的某个私有地址：使用公网地址时整个栈将拒绝启动。
+|API、UI 和 Grafana 已发布端口监听的主机地址（Prometheus 和 Loki 始终使用 `127.0.0.1`）。必须是 `127.0.0.1` 或主机的某个私有地址：使用公网地址时整个栈将拒绝启动。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
 
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。
+|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
+
+|`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
+|boolean
+|`false`
+|允许在公网（全局可路由）地址上发布：公网的 `WIS2DOWNLOADER_BIND_ADDRESS`，或在有公网地址的主机上使用 `0.0.0.0`（需同时设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true`）。仅适用于使用公网地址段的内部网络；该地址不得从互联网访问。
 
 |`HOST_DATA_PATH`
 |path

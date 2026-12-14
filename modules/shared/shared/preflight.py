@@ -15,6 +15,7 @@ LOGGER = setup_logging(__name__)
 
 BIND_VAR = 'WIS2DOWNLOADER_BIND_ADDRESS'
 ALLOW_ALL_VAR = 'WIS2DOWNLOADER_ALLOW_ALL_INTERFACES'
+ALLOW_PUBLIC_VAR = 'WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS'
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
@@ -52,46 +53,61 @@ def read_host_addresses() -> set[Address] | None:
         return None
 
 
-def check(bind: str, allow_all: bool, host_addresses: set[Address] | None) -> str | None:
-    """Return why *bind* could expose the published ports, or None if it is safe."""
+def check(bind: str, allow_all: bool, allow_public: bool,
+          host_addresses: set[Address] | None) -> tuple[str | None, str | None]:
+    """Return (error, warning) for *bind*: error if it could expose the published ports."""
     try:
         address = ipaddress.ip_address(bind.strip('[]'))
     except ValueError:
-        return f"{BIND_VAR}={bind!r} is not an IP address"
+        return f"{BIND_VAR}={bind!r} is not an IP address", None
     if address.is_unspecified:
         if not allow_all:
             return (f"{BIND_VAR}={bind} publishes the ports on every host interface. Use 127.0.0.1 or one of "
                     f"this host's private addresses, or set {ALLOW_ALL_VAR}=true if the host is only on an "
-                    f"internal network")
+                    f"internal network"), None
         if host_addresses is None:
-            return f"{BIND_VAR}={bind}: the host's interfaces could not be checked for public addresses"
+            return f"{BIND_VAR}={bind}: the host's interfaces could not be checked for public addresses", None
         # 0.0.0.0 publishes on IPv4 interfaces; :: on all
         public = sorted(str(a) for a in host_addresses
                         if a.is_global and (address.version == 6 or a.version == 4))
-        if public:
-            return (f"{BIND_VAR}={bind} would publish the ports on this host's public address(es) "
-                    f"{', '.join(public)}. Use 127.0.0.1 or one of this host's private addresses")
+        if not public:
+            return None, None
+        where = f"this host's public address(es) {', '.join(public)}"
+    elif address.is_global:
+        where = f"the public address {bind}"
+    else:
+        return None, None
+    if not allow_public:
+        return (f"{BIND_VAR}={bind} would publish the ports on {where}. Use 127.0.0.1 or one of this host's "
+                f"private addresses, or set {ALLOW_PUBLIC_VAR}=true if that address is only reachable from an "
+                f"internal network"), None
+    return None, (f"{ALLOW_PUBLIC_VAR}=true: publishing the ports on {where}. Make sure it is not reachable "
+                  f"from the internet")
+
+
+def _flag(name: str) -> bool | None:
+    value = os.getenv(name, 'false').strip().lower()
+    if value not in ('true', 'false'):
+        LOGGER.error("%s must be true or false, got %r", name, value)
         return None
-    if address.is_global:
-        return (f"{BIND_VAR}={bind} is a public address. Use 127.0.0.1 or one of this host's private "
-                f"addresses: the downloader must not be reachable from the internet")
-    return None
+    return value == 'true'
 
 
 def main() -> int:
     bind = os.getenv(BIND_VAR) or '127.0.0.1'
-    allow_all = os.getenv(ALLOW_ALL_VAR, 'false').strip().lower()
-    if allow_all not in ('true', 'false'):
-        LOGGER.error("%s must be true or false, got %r", ALLOW_ALL_VAR, allow_all)
+    allow_all, allow_public = _flag(ALLOW_ALL_VAR), _flag(ALLOW_PUBLIC_VAR)
+    if allow_all is None or allow_public is None:
         return 1
     try:
         all_interfaces = ipaddress.ip_address(bind.strip('[]')).is_unspecified
     except ValueError:
         all_interfaces = False  # check() reports it
-    error = check(bind, allow_all == 'true', read_host_addresses() if all_interfaces else set())
+    error, warning = check(bind, allow_all, allow_public, read_host_addresses() if all_interfaces else set())
     if error:
         LOGGER.error("Refusing to start: %s", error)
         return 1
+    if warning:
+        LOGGER.warning(warning)
     LOGGER.info("Published ports bound to %s", bind)
     return 0
 

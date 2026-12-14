@@ -89,7 +89,7 @@ The `.env` file contains sensitive credentials. Ensure it is:
 
 WARNING: WIS2 Downloader does not implement authentication or authorisation on the web interface or the subscription manager REST API. Anyone with network access to the UI (port 8080) or the API (port 5002) can view, create, modify, and delete subscriptions.
 
-Before any other service starts, the `preflight` service checks `WIS2DOWNLOADER_BIND_ADDRESS` and stops the stack if it is a public address, not an IP address, or `0.0.0.0` without `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` or on a host with a public address. `docker compose logs preflight` shows the reason. The check covers the configuration only: a private address forwarded from the internet by a router or firewall is not detected, and on Docker Desktop it sees Docker's virtual machine rather than the computer's own interfaces.
+Before any other service starts, the `preflight` service checks `WIS2DOWNLOADER_BIND_ADDRESS` and stops the stack if it is a public address, not an IP address, or `0.0.0.0` without `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` or on a host with a public address. `docker compose logs preflight` shows the reason. The check covers the configuration only: a private address forwarded from the internet by a router or firewall is not detected, and on Docker Desktop it sees Docker's virtual machine rather than the computer's own interfaces. Set `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS=true` only if the internal network uses public address ranges; the `preflight` log then shows a warning.
 
 In a shared or internet-facing environment you *must* restrict access at the network level. Recommended approaches:
 
@@ -298,12 +298,17 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|Host address the published API, UI and Grafana ports listen on (Prometheus and Loki always use `127.0.0.1`). Must be `127.0.0.1` or one of the host's private addresses: the stack refuses to start on a public address.
+|Host address the published API, UI and Grafana ports listen on (Prometheus and Loki always use `127.0.0.1`). Must be `127.0.0.1` or one of the host's private addresses: the stack refuses to start on a public address. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
 
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`.
+|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
+
+|`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
+|boolean
+|`false`
+|Allow publishing on a public (globally routable) address: a public `WIS2DOWNLOADER_BIND_ADDRESS`, or `0.0.0.0` on a host with a public address (with `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true`). Only for internal networks that use public address ranges; the address must not be reachable from the internet.
 
 |`HOST_DATA_PATH`
 |path
