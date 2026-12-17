@@ -12,6 +12,7 @@
 - `preflight` service runs before all others: refuses non-IP, all-interface (`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`) and public (`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`) bind addresses; `::` always refused.
 - Loki and Prometheus bound to 127.0.0.1; CI ports too.
 - Valkey `--protected-mode yes`.
+- Valkey `9.1.5-alpine` (Alpine 3.25: fixes the BusyBox HIGH findings; Valkey CVE-2026-125944, Sentinel only); the expired Valkey exceptions removed from `.trivyignore.yaml`.
 - Loki, Prometheus and Grafana hardened (`cap_drop: ALL`, `no-new-privileges`, read-only root); config mounts read-only.
 - No telemetry or plugin downloads: Grafana plugin preinstall/auto-update, plugin catalog, usage reports, update checks and news feed off; Loki usage reports off. Grafana plugins come only from the pinned image.
 - `setup.sh`: `.env` mode 600; Grafana password prompt hidden, generated password not printed.

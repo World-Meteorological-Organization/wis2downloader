@@ -156,7 +156,7 @@ services:
     depends_on:
       preflight:
         condition: service_completed_successfully
-    image: valkey/valkey:9.1.4-alpine
+    image: valkey/valkey:9.1.5-alpine
     user: valkey  # upstream non-root user; skips the entrypoint's root chown step
     <<: [*hardening, *read-only]
     restart: always
