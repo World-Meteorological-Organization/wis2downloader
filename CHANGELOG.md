@@ -24,7 +24,7 @@
 
 - Filters validated on create/update (rule structure; limits of 100 rules, 500 conditions, depth 10, 500-char compiling regex); HTTP 400 on error. Bodies capped at 1 MiB (413). Invalid stored filters logged at startup.
 - Security headers and CSP (`script-src 'self'`, `frame-ancestors 'none'`); no HSTS until TLS (#44).
-- Swagger UI 5.36.0 vendored (was unpkg CDN); no inline scripts, validator badge off.
+- Swagger UI removed (`/`, `/swagger`); the web app covers every subscription action, the spec stays at `/openapi`. API serves no static files; CSP `default-src 'none'`.
 
 ### Deployment
 

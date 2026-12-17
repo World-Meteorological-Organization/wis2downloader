@@ -148,7 +148,7 @@ IMPORTANT: Cambie la contraseña predeterminada de Grafana tras el primer inicio
 |Seguridad, escalado, variables de entorno, monitorización, mantenimiento
 
 |link:api-reference.html[Referencia de la API]
-|Documentación completa de la REST API; interfaz Swagger interactiva en `http://localhost:5002/swagger`
+|Documentación completa de la REST API
 
 |link:developer-guide.html[Guía del desarrollador]
 |Arquitectura, módulos internos, extensión del sistema

@@ -7,7 +7,6 @@ Flask REST API for managing WIS2 data subscriptions.
 This module provides:
 - REST API for creating, listing, and deleting subscriptions
 - Prometheus metrics endpoint
-- Swagger UI for API documentation
 - Valkey PubSub integration for communicating with the subscriber service
 
 ## Documentation
@@ -27,4 +26,3 @@ This module provides:
 |------|-------------|
 | `app.py` | Flask application with all endpoints |
 | `static/openapi.yml` | OpenAPI 3.0 specification |
-| `templates/swagger.html` | Swagger UI template |

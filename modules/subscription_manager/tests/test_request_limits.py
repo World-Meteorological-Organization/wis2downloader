@@ -54,18 +54,12 @@ def test_security_headers(client):
 
 
 def test_csp_header(client):
-    csp = client.get("/swagger").headers["Content-Security-Policy"]
+    csp = client.get("/openapi").headers["Content-Security-Policy"]
 
-    assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp
-    assert "unsafe-eval" not in csp
+    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
 
 
-def test_swagger_assets_served_locally(client):
-    page = client.get("/swagger").get_data(as_text=True)
-
-    assert "http://" not in page and "https://" not in page
-    assert "<script>" not in page  # inline scripts would be blocked by the CSP
-    for path in ("/static/swagger-ui/swagger-ui.css", "/static/swagger-ui/swagger-ui-bundle.js",
-                 "/static/swagger-init.js"):
-        assert path in page
-        assert client.get(path).status_code == 200
+def test_no_pages_or_static_files(client):
+    for path in ("/", "/swagger", "/static/openapi.yml"):
+        assert client.get(path).status_code == 404
+    assert client.get("/openapi").get_json()["paths"]

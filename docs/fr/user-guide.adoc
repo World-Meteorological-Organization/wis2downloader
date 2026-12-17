@@ -253,8 +253,6 @@ cache/a/wis2/{centre-id}/data/{data-policy}/{earth-system-domain}/{category}/...
 
 Les abonnements peuvent également être gérés de manière programmatique via l'API REST. L'adresse par défaut est `http://localhost:5002`, mais l'hôte et le port réels peuvent différer selon votre déploiement.
 
-TIP: Utilisez l'interface Swagger sur `http://<host>:5002/swagger` pour l'exploration interactive de l'API.
-
 === Création d'un abonnement
 
 [source,bash]

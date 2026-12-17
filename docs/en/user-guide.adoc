@@ -248,8 +248,6 @@ cache/a/wis2/{centre-id}/data/{data-policy}/{earth-system-domain}/{category}/...
 
 Subscriptions can also be managed programmatically using the REST API. The default address is `http://localhost:5002`, but the actual host and port may differ depending on your deployment.
 
-TIP: Use the Swagger UI at `http://<host>:5002/swagger` for interactive API exploration.
-
 === Creating a Subscription
 
 [source,bash]

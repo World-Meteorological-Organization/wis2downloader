@@ -256,8 +256,6 @@ cache/a/wis2/{centre-id}/data/{data-policy}/{earth-system-domain}/{category}/...
 
 يمكن أيضًا إدارة الاشتراكات برمجيًا باستخدام REST API. العنوان الافتراضي هو `http://localhost:5002`، غير أن المضيف والمنفذ الفعليين قد يختلفان بحسب بيئة النشر.
 
-TIP: استخدم واجهة Swagger على `http://<host>:5002/swagger` للاستكشاف التفاعلي لـ API.
-
 === إنشاء اشتراك
 
 [source,bash]

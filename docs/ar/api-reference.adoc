@@ -21,7 +21,6 @@
 
 * **عنوان URL الأساسي:** `http://localhost:5002`
 * **مواصفة OpenAPI:** `http://localhost:5002/openapi`
-* **واجهة Swagger:** `http://localhost:5002/swagger`
 
 NOTE: استبدل `localhost:5002` بعنوان خادمك في حال النشر عن بُعد. يُهيَّأ عنوان URL الأساسي عبر `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` في `.env`.
 
@@ -453,16 +452,6 @@ curl http://localhost:5002/metrics
 [source,http]
 ----
 GET /openapi
-----
-
-=== واجهة Swagger
-
-وثائق API التفاعلية متاحة على:
-
-[source,http]
-----
-GET /
-GET /swagger
 ----
 
 == استجابات الأخطاء

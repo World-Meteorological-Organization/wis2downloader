@@ -19,7 +19,6 @@ WIS2 Downloader expose une REST API pour gérer les abonnements et surveiller le
 
 * **URL de base :** `http://localhost:5002`
 * **Spécification OpenAPI :** `http://localhost:5002/openapi`
-* **Interface Swagger :** `http://localhost:5002/swagger`
 
 NOTE: Remplacez `localhost:5002` par l'adresse de votre serveur en cas de déploiement distant. L'URL de base est configurée via `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` dans `.env`.
 
@@ -451,16 +450,6 @@ curl http://localhost:5002/metrics
 [source,http]
 ----
 GET /openapi
-----
-
-=== Interface Swagger
-
-Documentation API interactive disponible à :
-
-[source,http]
-----
-GET /
-GET /swagger
 ----
 
 == Réponses d'erreur

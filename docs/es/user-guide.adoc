@@ -246,8 +246,6 @@ cache/a/wis2/{centre-id}/data/{data-policy}/{earth-system-domain}/{category}/...
 
 Las suscripciones también pueden gestionarse mediante programación usando la API REST. La dirección predeterminada es `http://localhost:5002`, pero el host y el puerto reales pueden variar según el despliegue.
 
-TIP: Use la interfaz Swagger en `http://<host>:5002/swagger` para la exploración interactiva de la API.
-
 === Crear una suscripción
 
 [source,bash]

@@ -253,8 +253,6 @@ cache/a/wis2/{centre-id}/data/{data-policy}/{earth-system-domain}/{category}/...
 
 订阅也可以使用 REST API 通过编程方式管理。默认地址为 `http://localhost:5002`，但实际的主机名和端口可能因部署方式而有所不同。
 
-TIP: 使用 `http://<host>:5002/swagger` 的 Swagger UI 进行交互式 API 探索。
-
 === 创建订阅
 
 [source,bash]
