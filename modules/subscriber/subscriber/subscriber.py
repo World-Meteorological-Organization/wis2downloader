@@ -4,19 +4,54 @@ from fnmatch import fnmatch
 import json
 import paho.mqtt.client as mqtt
 import ssl
+import time
 
-from shared import setup_logging, incr_counter, DEFAULT_QUEUE
+from shared import setup_logging, incr_counter, get_valkey_client, DEFAULT_QUEUE
 from task_manager.workflows import wis2_download
 
 
 LOGGER = setup_logging(__name__)
 
 
+class ValkeyMemoryGuard:
+    """Whether Valkey memory use has reached *percent* of maxmemory; checked at most every *interval* s."""
+
+    def __init__(self, percent: int, interval: float = 1.0):
+        self.percent = percent
+        self.interval = interval
+        self._full = False
+        self._checked = None
+
+    def full(self) -> bool:
+        if not self.percent:
+            return False
+        now = time.monotonic()
+        if self._checked is not None and now - self._checked < self.interval:
+            return self._full
+        self._checked = now
+        try:
+            info = get_valkey_client().info('memory')
+            limit = info.get('maxmemory', 0)
+            full = bool(limit) and info['used_memory'] * 100 >= limit * self.percent
+        except Exception as e:
+            # Queueing reports its own errors if Valkey is down
+            LOGGER.error("Could not read Valkey memory use: %s", e)
+            full = False
+        if full != self._full:
+            if full:
+                LOGGER.warning("Valkey memory at %d%% or more of maxmemory, dropping notifications", self.percent)
+            else:
+                LOGGER.info("Valkey memory below %d%% of maxmemory, queueing notifications again", self.percent)
+        self._full = full
+        return full
+
+
 class Subscriber():
     def __init__(self, host: str = "globalbroker.meteo.fr",
                  port: int = 443, uid: str = "everyone",
                  pwd: str = "everyone", protocol: str = "websockets",
-                 session: str = '', queue_delay: int = 0):
+                 session: str = '', queue_delay: int = 0, tls: bool = True,
+                 max_valkey_memory_percent: int = 0):
 
         args = {
             'callback_api_version': mqtt.CallbackAPIVersion.VERSION2,
@@ -29,7 +64,8 @@ class Subscriber():
 
         self.client = mqtt.Client(**args)
 
-        if port in [443, 8883]:
+        # TLS on any port unless explicitly disabled (GLOBAL_BROKER_TLS=false)
+        if tls:
             self.client.tls_set(ca_certs=certifi.where(),
                                 certfile=None,
                                 keyfile=None,
@@ -50,6 +86,8 @@ class Subscriber():
         self.port = port
         # Seconds to hold jobs from a non-preferred broker so the preferred copy wins dedup
         self.queue_delay = queue_delay
+        # Queueing stops while Valkey is nearly full; message size is left to the broker's MQTT limits
+        self.memory_guard = ValkeyMemoryGuard(max_valkey_memory_percent)
 
         LOGGER.info(f"Connecting (Host: {host}, port: {port}, session: {session}) ...")
 
@@ -111,14 +149,20 @@ class Subscriber():
                 f"Message received on {msg.topic} but no subscriptions configured, skipping")
             return
 
+        incr_counter('notifications_received_total', {'broker': self.host})
+
+        if self.memory_guard.full():
+            self._drop('valkey_memory')  # logged once by the guard
+            return
+
         try:
             payload = json.loads(msg.payload)
-        except json.JSONDecodeError as e:
+        except (json.JSONDecodeError, UnicodeDecodeError) as e:
             LOGGER.error(f"Failed to decode message payload: {e}")
+            self._drop('invalid_json')
             return
 
         now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        incr_counter('notifications_received_total', {'broker': self.host})
         for sub_data in subscriptions.values():
             job = {
                 "topic": msg.topic,
@@ -142,6 +186,9 @@ class Subscriber():
                     f"Failed to queue job for topic {msg.topic}: {e}",
                     exc_info=True)
                 incr_counter('queue_errors_total', {'broker': self.host})
+
+    def _drop(self, reason: str):
+        incr_counter('notifications_dropped_total', {'broker': self.host, 'reason': reason})
 
     def subscribe(self, topic: str, subscriptions: dict) -> dict:
         """Subscribe to an MQTT topic with an initial set of subscriptions.
