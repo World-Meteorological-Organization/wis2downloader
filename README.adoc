@@ -112,7 +112,7 @@ Full documentation is available at https://world-meteorological-organization.git
 |Creating subscriptions, filtering, viewing downloads
 
 |https://world-meteorological-organization.github.io/wis2downloader/latest/en/api-reference.html[API Reference]
-|REST API documentation (also available via Swagger UI at `/swagger`)
+|REST API documentation (OpenAPI spec at `/openapi`)
 
 |https://world-meteorological-organization.github.io/wis2downloader/latest/en/developer-guide.html[Developer Guide]
 |Architecture, module documentation, extending the system

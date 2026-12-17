@@ -19,7 +19,6 @@ WIS2 Downloader предоставляет REST API для управления 
 
 * **Базовый URL:** `http://localhost:5002`
 * **Спецификация OpenAPI:** `http://localhost:5002/openapi`
-* **Swagger UI:** `http://localhost:5002/swagger`
 
 NOTE: Замените `localhost:5002` на адрес вашего сервера при удалённом развёртывании. Базовый URL настраивается через `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` в `.env`.
 
@@ -415,7 +414,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |Успешно загруженные файлы
 
 |`wis2downloader_downloads_bytes_total`
@@ -453,16 +452,6 @@ curl http://localhost:5002/metrics
 GET /openapi
 ----
 
-=== Swagger UI
-
-Интерактивная документация API доступна по адресу:
-
-[source,http]
-----
-GET /
-GET /swagger
-----
-
 == Ответы об ошибках
 
 Все ответы об ошибках имеют следующий формат:
@@ -489,6 +478,18 @@ GET /swagger
 |400
 |"queue must be one of: high_priority, large_files, small_files"
 |Неизвестное имя очереди
+
+|400
+|"filter ...", "rule {i}: ..."
+|Фильтр некорректен или превышает ограничение (в сообщении указаны правило и проблема)
+
+|400
+|"target must be a relative path inside the data directory"
+|`target` выходит за пределы каталога данных (например, `../x`) или не является строкой
+
+|413
+|"Request body larger than 1 MiB"
+|Тело запроса больше 1 МиБ
 
 |404
 |"Subscription '{id}' not found"
@@ -531,7 +532,7 @@ GET /swagger
 
 |`credentials`
 |объект \| null
-|Учётные данные для загрузки. Секреты скрыты в ответах.
+|Учётные данные для загрузки, отправляются только по https. Секреты скрыты в ответах.
 
 |`queue`
 |string

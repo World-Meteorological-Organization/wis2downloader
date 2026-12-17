@@ -148,7 +148,7 @@ IMPORTANT: Change the default Grafana password after first login.
 |Security hardening, scaling, environment variables, monitoring, maintenance
 
 |link:api-reference.html[API Reference]
-|Full REST API documentation; interactive Swagger UI at `http://localhost:5002/swagger`
+|Full REST API documentation
 
 |link:developer-guide.html[Developer Guide]
 |Architecture, module internals, extending the system

@@ -21,7 +21,6 @@
 
 * **عنوان URL الأساسي:** `http://localhost:5002`
 * **مواصفة OpenAPI:** `http://localhost:5002/openapi`
-* **واجهة Swagger:** `http://localhost:5002/swagger`
 
 NOTE: استبدل `localhost:5002` بعنوان خادمك في حال النشر عن بُعد. يُهيَّأ عنوان URL الأساسي عبر `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` في `.env`.
 
@@ -417,7 +416,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |الملفات المُنزَّلة بنجاح
 
 |`wis2downloader_downloads_bytes_total`
@@ -455,16 +454,6 @@ curl http://localhost:5002/metrics
 GET /openapi
 ----
 
-=== واجهة Swagger
-
-وثائق API التفاعلية متاحة على:
-
-[source,http]
-----
-GET /
-GET /swagger
-----
-
 == استجابات الأخطاء
 
 تتبع جميع استجابات الأخطاء هذا التنسيق:
@@ -491,6 +480,18 @@ GET /swagger
 |400
 |"queue must be one of: high_priority, large_files, small_files"
 |اسم قائمة انتظار غير معروف
+
+|400
+|"filter ...", "rule {i}: ..."
+|الفلتر غير صالح أو يتجاوز حدًا (تذكر الرسالة القاعدة والمشكلة)
+
+|400
+|"target must be a relative path inside the data directory"
+|`target` يخرج عن دليل البيانات (مثل `../x`) أو ليس سلسلة نصية
+
+|413
+|"Request body larger than 1 MiB"
+|جسم الطلب أكبر من 1 ميبيبايت
 
 |404
 |"Subscription '{id}' not found"
@@ -533,7 +534,7 @@ GET /swagger
 
 |`credentials`
 |كائن \| null
-|بيانات الاعتماد المستخدمة للتنزيل. تُخفى الأسرار في الاستجابات.
+|بيانات الاعتماد المستخدمة للتنزيل، وتُرسَل عبر https فقط. تُخفى الأسرار في الاستجابات.
 
 |`queue`
 |string

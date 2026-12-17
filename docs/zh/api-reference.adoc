@@ -19,7 +19,6 @@ WIS2 Downloader 提供 REST API，用于管理订阅和监控系统。
 
 * **基础 URL：** `http://localhost:5002`
 * **OpenAPI 规范：** `http://localhost:5002/openapi`
-* **Swagger UI：** `http://localhost:5002/swagger`
 
 NOTE: 如果远程部署，请将 `localhost:5002` 替换为服务器地址。基础 URL 通过 `.env` 中的 `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` 配置。
 
@@ -415,7 +414,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type
+|cache, media_type, verified
 |成功下载的文件数
 
 |`wis2downloader_downloads_bytes_total`
@@ -453,16 +452,6 @@ curl http://localhost:5002/metrics
 GET /openapi
 ----
 
-=== Swagger UI
-
-可在以下地址访问交互式 API 文档：
-
-[source,http]
-----
-GET /
-GET /swagger
-----
-
 == 错误响应
 
 所有错误响应遵循以下格式：
@@ -489,6 +478,18 @@ GET /swagger
 |400
 |"queue must be one of: high_priority, large_files, small_files"
 |未知队列名称
+
+|400
+|"filter ...", "rule {i}: ..."
+|过滤器格式错误或超出限制（消息会指出规则和问题）
+
+|400
+|"target must be a relative path inside the data directory"
+|`target` 超出数据目录（例如 `../x`）或不是字符串
+
+|413
+|"Request body larger than 1 MiB"
+|请求体超过 1 MiB
 
 |404
 |"Subscription '{id}' not found"
@@ -531,7 +532,7 @@ API 存储和返回的完整订阅记录。
 
 |`credentials`
 |对象 \| null
-|用于下载的凭据。密钥在响应中被隐藏。
+|用于下载的凭据，仅通过 https 发送。密钥在响应中被隐藏。
 
 |`queue`
 |string
