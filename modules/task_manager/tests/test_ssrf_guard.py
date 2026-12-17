@@ -85,7 +85,8 @@ def test_blocked_download_fails_without_retry(request_mock):
         "_broker": "b", "_received": "r", "_queued": "q",
         "payload": {
             "id": "m-ssrf",
-            "properties": {"data_id": "wis2/x/data/ssrf-1", "pubtime": "2026-10-02T10:00:00Z"},
+            "properties": {"data_id": "wis2/x/data/ssrf-1", "pubtime": "2026-10-02T10:00:00Z",
+                           "integrity": {"method": "sha512", "value": "unused"}},
             "links": [{"rel": "canonical", "href": "http://10.0.0.1/file.bufr"}],
         },
     }

@@ -1,5 +1,27 @@
 # WIS2 Downloader Refactor - Progress Log
 
+## 2026-12-11
+
+### Download hardening
+
+- Size limit `DOWNLOAD_MAX_BYTES` (10 GiB, `0` = none), tightened to declared `length` + 5%; checked before and while streaming (`DownloadTooLargeError`).
+- Free-space floor `DOWNLOAD_MIN_FREE_BYTES` (1 GiB, `InsufficientDiskSpaceError`).
+- Embedded content streamed to disk, gzip inflated in chunks and capped; `size` optional, encoding case-insensitive. Content without a link is saved.
+- Credentials only over https (`InsecureCredentialsError`).
+- Every file hashed and tracked in `by-hash`. No `integrity` → skipped (`MissingIntegrityError`); `DOWNLOAD_REQUIRE_INTEGRITY=false` saves it with `verified="false"`.
+- File names from `data_id` (was URL basename), sanitised to `[A-Za-z0-9._+-]`, ≤ 200 chars. Name clashes saved as `<name>.<id>.<ext>`; `rel=update` replaces only its own file.
+- Target directory must resolve inside the data root (`InvalidTargetDirectory`).
+- Lock: unique token, compare-and-delete release, TTL ≥ `DOWNLOAD_MAX_SECONDS` + 120; waiters retry until it could expire.
+- HTTP 429/5xx retries (max 5) counted in the job, not by Celery.
+- Pool keeps 32 idle connections per cache.
+
+### API
+
+- Filters validated on create/update (rule structure; limits of 100 rules, 500 conditions, depth 10, 500-char compiling regex); HTTP 400 on error. Bodies capped at 1 MiB (413). Invalid stored filters logged at startup.
+- Security headers and CSP (`script-src 'self'`, `frame-ancestors 'none'`); no HSTS until TLS (#44).
+- `target` checked as text (no filesystem access): HTTP 400 if it leaves the data directory (was saved to the data root); a leading `/` means the data root. Invalid regex errors no longer include the exception text.
+- Swagger UI removed (`/`, `/swagger`); the web app covers every subscription action, the spec stays at `/openapi`. API serves no static files; CSP `default-src 'none'`.
+
 ## 2026-12-07
 
 ### Security workflows

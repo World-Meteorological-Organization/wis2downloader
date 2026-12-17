@@ -18,7 +18,7 @@ require_settings('celery-worker', (
     *VALKEY_SETTINGS,
     *(Setting(name, integer=True) for name in (
         'CELERY_BACKEND_DB', 'CELERY_RESULT_DB', 'VALKEY_TTL_SECONDS', 'VALKEY_MESSAGE_LOCK',
-        'DOWNLOAD_MAX_SECONDS', 'DOWNLOAD_CHUNK_SIZE')),
+        'DOWNLOAD_MAX_SECONDS', 'DOWNLOAD_CHUNK_SIZE', 'DOWNLOAD_MAX_BYTES', 'DOWNLOAD_MIN_FREE_BYTES')),
 ))
 
 CELERY_BACKEND_DB = int(os.getenv("CELERY_BACKEND_DB", "0"))
