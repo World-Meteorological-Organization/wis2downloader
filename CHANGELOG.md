@@ -8,7 +8,7 @@
 - Free-space floor `DOWNLOAD_MIN_FREE_BYTES` (1 GiB, `InsufficientDiskSpaceError`).
 - Embedded content streamed to disk, gzip inflated in chunks and capped; `size` optional, encoding case-insensitive. Content without a link is saved.
 - Credentials only over https (`InsecureCredentialsError`).
-- Every file hashed and tracked in `by-hash`. No `integrity` → saved with `verified="false"`; `DOWNLOAD_REQUIRE_INTEGRITY=true` skips it.
+- Every file hashed and tracked in `by-hash`. No `integrity` → skipped (`MissingIntegrityError`); `DOWNLOAD_REQUIRE_INTEGRITY=false` saves it with `verified="false"`.
 - File names from `data_id` (was URL basename), sanitised to `[A-Za-z0-9._+-]`, ≤ 200 chars. Name clashes saved as `<name>.<id>.<ext>`; `rel=update` replaces only its own file.
 - Target directory must resolve inside the data root (`InvalidTargetDirectory`).
 - Lock: unique token, compare-and-delete release, TTL ≥ `DOWNLOAD_MAX_SECONDS` + 120; waiters retry until it could expire.
@@ -28,9 +28,11 @@
 
 ### Deployment
 
-- `preflight` service runs before all others: refuses non-IP, all-interface (`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`) and public (`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`) bind addresses.
+- `preflight` service runs before all others: refuses non-IP, all-interface (`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`) and public (`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`) bind addresses; `::` always refused.
 - Loki and Prometheus bound to 127.0.0.1; CI ports too.
 - Valkey `--protected-mode yes`.
+- Loki, Prometheus and Grafana hardened (`cap_drop: ALL`, `no-new-privileges`, read-only root); config mounts read-only.
+- No telemetry or plugin downloads: Grafana plugin preinstall/auto-update, plugin catalog, usage reports, update checks and news feed off; Loki usage reports off. Grafana plugins come only from the pinned image.
 - `setup.sh`: `.env` mode 600; Grafana password prompt hidden, generated password not printed.
 
 ## 2026-12-07
