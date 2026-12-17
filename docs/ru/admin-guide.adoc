@@ -310,7 +310,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|Разрешить `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (все интерфейсы). Всё равно запрещено, если у хоста есть публичный адрес. Порты, опубликованные Docker, обходят межсетевые экраны хоста, такие как `ufw`. См. также `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
+|Разрешить `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (все интерфейсы). `::` (все интерфейсы IPv6) запрещён всегда; укажите конкретный адрес. Всё равно запрещено, если у хоста есть публичный адрес. Порты, опубликованные Docker, обходят межсетевые экраны хоста, такие как `ufw`. См. также `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
 
 |`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
 |boolean
@@ -455,8 +455,8 @@ docker compose logs -f subscriber
 
 |`DOWNLOAD_REQUIRE_INTEGRITY`
 |boolean
-|`false`
-|Пропускать уведомления без `properties.integrity` (`MissingIntegrityError`). При `false` такие файлы сохраняются без проверки и учитываются с `verified="false"` в `wis2downloader_downloads_total`.
+|`true`
+|Пропускать уведомления без `properties.integrity` (`MissingIntegrityError`). Устанавливайте `false` только если нужны данные издателей, которые его не указывают; настройка действует для всех подписок. Такие файлы тогда сохраняются без проверки (повреждение или подмена при передаче не обнаруживаются) и учитываются с `verified="false"` в `wis2downloader_downloads_total`.
 |===
 
 Содержимое, встроенное в уведомление (`properties.content`), используется вместо ссылки, до `DOWNLOAD_MAX_BYTES`. Уведомления со встроенным содержимым, но без ссылки, сохраняются под последней частью их `data_id`. При недопустимом содержимом используется ссылка, если она есть.

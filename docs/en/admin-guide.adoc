@@ -303,7 +303,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
+|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). `::` (all IPv6 interfaces) is always refused; bind a specific address instead. Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
 
 |`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
 |boolean
@@ -448,8 +448,8 @@ docker compose logs -f subscriber
 
 |`DOWNLOAD_REQUIRE_INTEGRITY`
 |boolean
-|`false`
-|Skip notifications without `properties.integrity` (`MissingIntegrityError`). When `false`, such files are saved unverified and counted with `verified="false"` in `wis2downloader_downloads_total`.
+|`true`
+|Skip notifications without `properties.integrity` (`MissingIntegrityError`). Set `false` only if you need data from publishers that omit it; this applies to all subscriptions. Such files are then saved unverified (corruption or tampering in transit goes undetected) and counted with `verified="false"` in `wis2downloader_downloads_total`.
 |===
 
 Content embedded in a notification (`properties.content`) is used instead of the link, up to `DOWNLOAD_MAX_BYTES`. Notifications with embedded content but no link are saved under the last part of their `data_id`. Invalid content falls back to the link if there is one.

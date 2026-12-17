@@ -310,7 +310,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
+|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。`::`（所有 IPv6 接口）始终被拒绝；请改用具体地址。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
 
 |`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
 |boolean
@@ -455,8 +455,8 @@ docker compose logs -f subscriber
 
 |`DOWNLOAD_REQUIRE_INTEGRITY`
 |boolean
-|`false`
-|跳过没有 `properties.integrity` 的通知（`MissingIntegrityError`）。为 `false` 时，这些文件不经校验保存，并在 `wis2downloader_downloads_total` 中以 `verified="false"` 计数。
+|`true`
+|跳过没有 `properties.integrity` 的通知（`MissingIntegrityError`）。仅当需要来自省略该字段的发布方的数据时才设为 `false`；该设置适用于所有订阅。此类文件将不经校验保存（传输中的损坏或篡改无法发现），并在 `wis2downloader_downloads_total` 中以 `verified="false"` 计数。
 |===
 
 通知中嵌入的内容（`properties.content`）会代替链接使用，上限为 `DOWNLOAD_MAX_BYTES`。有嵌入内容但没有链接的通知以其 `data_id` 的最后一段作为文件名保存。内容无效时，如有链接则改用链接。

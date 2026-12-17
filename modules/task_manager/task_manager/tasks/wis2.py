@@ -69,8 +69,8 @@ HTTP_MAX_RETRIES = 5
 
 # Opt-in for deployments that download from caches on private networks
 DOWNLOAD_ALLOW_PRIVATE_ADDRESSES = os.getenv("DOWNLOAD_ALLOW_PRIVATE_ADDRESSES", "false").lower() == "true"
-# Skip notifications without properties.integrity instead of saving them unverified
-DOWNLOAD_REQUIRE_INTEGRITY = os.getenv("DOWNLOAD_REQUIRE_INTEGRITY", "false").lower() == "true"
+# Skip notifications without properties.integrity (default); false saves them unverified
+DOWNLOAD_REQUIRE_INTEGRITY = os.getenv("DOWNLOAD_REQUIRE_INTEGRITY", "true").lower() != "false"
 # Allowance over the declared link length: 5%, at least 64 KiB
 _LENGTH_TOLERANCE_MIN = 64 * 1024
 # Embedded gzip content is inflated to disk this many bytes at a time

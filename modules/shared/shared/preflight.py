@@ -17,12 +17,10 @@ BIND_VAR = 'WIS2DOWNLOADER_BIND_ADDRESS'
 ALLOW_ALL_VAR = 'WIS2DOWNLOADER_ALLOW_ALL_INTERFACES'
 ALLOW_PUBLIC_VAR = 'WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS'
 
-Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 
-
-def parse_host_addresses(fib_trie: str, if_inet6: str) -> set[Address]:
-    """Local addresses from /proc/net/fib_trie (IPv4) and /proc/net/if_inet6 (IPv6)."""
-    addresses: set[Address] = set()
+def parse_host_addresses(fib_trie: str) -> set[ipaddress.IPv4Address]:
+    """The host's IPv4 addresses from /proc/net/fib_trie (entries marked '/32 host LOCAL')."""
+    addresses: set[ipaddress.IPv4Address] = set()
     last = None
     for line in fib_trie.splitlines():
         text = line.strip()
@@ -30,36 +28,30 @@ def parse_host_addresses(fib_trie: str, if_inet6: str) -> set[Address]:
             last = text[3:].strip()
         elif text == '/32 host LOCAL' and last:
             addresses.add(ipaddress.IPv4Address(last))
-    for line in if_inet6.splitlines():
-        fields = line.split()
-        if fields and len(fields[0]) == 32:
-            addresses.add(ipaddress.IPv6Address(int(fields[0], 16)))
     return addresses
 
 
-def read_host_addresses() -> set[Address] | None:
-    """The host's interface addresses, or None if they cannot be read."""
+def read_host_addresses() -> set[ipaddress.IPv4Address] | None:
+    """The host's IPv4 interface addresses, or None if they cannot be read."""
     try:
-        with open('/proc/net/fib_trie') as v4:
-            fib_trie = v4.read()
-        try:
-            with open('/proc/net/if_inet6') as v6:
-                if_inet6 = v6.read()
-        except FileNotFoundError:  # IPv6 disabled
-            if_inet6 = ''
-        return parse_host_addresses(fib_trie, if_inet6)
+        with open('/proc/net/fib_trie') as f:
+            return parse_host_addresses(f.read())
     except (OSError, ValueError) as e:
         LOGGER.error("Could not read the host's interface addresses: %s", e)
         return None
 
 
 def check(bind: str, allow_all: bool, allow_public: bool,
-          host_addresses: set[Address] | None) -> tuple[str | None, str | None]:
+          host_addresses: set[ipaddress.IPv4Address] | None) -> tuple[str | None, str | None]:
     """Return (error, warning) for *bind*: error if it could expose the published ports."""
     try:
         address = ipaddress.ip_address(bind.strip('[]'))
     except ValueError:
         return f"{BIND_VAR}={bind!r} is not an IP address", None
+    if address.version == 6 and (address.is_unspecified or address.ipv4_mapped is not None):
+        # :: would publish on IPv6 addresses, usually globally reachable (no NAT); mapped forms dodge the IPv4 checks
+        return (f"{BIND_VAR}={bind} is not supported. Use 127.0.0.1, one of this host's private addresses, "
+                f"or 0.0.0.0 with {ALLOW_ALL_VAR}=true"), None
     if address.is_unspecified:
         if not allow_all:
             return (f"{BIND_VAR}={bind} publishes the ports on every host interface. Use 127.0.0.1 or one of "
@@ -67,9 +59,7 @@ def check(bind: str, allow_all: bool, allow_public: bool,
                     f"internal network"), None
         if host_addresses is None:
             return f"{BIND_VAR}={bind}: the host's interfaces could not be checked for public addresses", None
-        # 0.0.0.0 publishes on IPv4 interfaces; :: on all
-        public = sorted(str(a) for a in host_addresses
-                        if a.is_global and (address.version == 6 or a.version == 4))
+        public = sorted(str(a) for a in host_addresses if a.is_global)
         if not public:
             return None, None
         where = f"this host's public address(es) {', '.join(public)}"
@@ -99,7 +89,7 @@ def main() -> int:
     if allow_all is None or allow_public is None:
         return 1
     try:
-        all_interfaces = ipaddress.ip_address(bind.strip('[]')).is_unspecified
+        all_interfaces = ipaddress.ip_address(bind.strip("[]")) == ipaddress.IPv4Address(0)
     except ValueError:
         all_interfaces = False  # check() reports it
     error, warning = check(bind, allow_all, allow_public, read_host_addresses() if all_interfaces else set())

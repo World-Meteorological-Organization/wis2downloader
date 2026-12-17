@@ -121,7 +121,8 @@ def test_verified_download(download):
     assert result["valid_hash"] is True
 
 
-def test_unverified_download_saved_and_hash_recorded(download, request_mock):
+def test_unverified_download_saved_when_allowed(download, request_mock, monkeypatch):
+    monkeypatch.setattr(wis2, "DOWNLOAD_REQUIRE_INTEGRITY", False)
     result = download(_job(integrity=False))
     sha512 = base64.b64encode(hashlib.sha512(BODY).digest()).decode()
 
@@ -138,9 +139,7 @@ def test_unverified_download_saved_and_hash_recorded(download, request_mock):
     request_mock.assert_not_called()
 
 
-def test_integrity_required(download, request_mock, monkeypatch):
-    monkeypatch.setattr(wis2, "DOWNLOAD_REQUIRE_INTEGRITY", True)
-
+def test_integrity_required_by_default(download, request_mock):
     result = wis2.download_from_wis2.run(_job(integrity=False))
 
     assert result["error_class"] == "MissingIntegrityError"
@@ -162,7 +161,8 @@ def test_name_collision_saved_under_data_id_name(download, tmp_path):
     assert wis2.Path(first["filepath"]).read_bytes() == BODY
 
 
-def test_identical_file_not_saved_twice(download):
+def test_identical_file_not_saved_twice(download, monkeypatch):
+    monkeypatch.setattr(wis2, "DOWNLOAD_REQUIRE_INTEGRITY", False)
     # Without integrity the hash dedup cannot catch it, so the file comparison must
     download(_job("m1", data_id="centre-a/obs.bufr", integrity=False))
 

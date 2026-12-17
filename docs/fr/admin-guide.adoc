@@ -310,7 +310,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|Autorise `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (toutes les interfaces). Toujours refusé si l'hôte a une adresse publique. Les ports publiés par Docker contournent les pare-feu de l'hôte comme `ufw`. Voir aussi `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
+|Autorise `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (toutes les interfaces). `::` (toutes les interfaces IPv6) est toujours refusé ; utilisez une adresse précise. Toujours refusé si l'hôte a une adresse publique. Les ports publiés par Docker contournent les pare-feu de l'hôte comme `ufw`. Voir aussi `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
 
 |`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
 |boolean
@@ -455,8 +455,8 @@ docker compose logs -f subscriber
 
 |`DOWNLOAD_REQUIRE_INTEGRITY`
 |boolean
-|`false`
-|Ignore les notifications sans `properties.integrity` (`MissingIntegrityError`). Avec `false`, ces fichiers sont enregistrés sans vérification et comptés avec `verified="false"` dans `wis2downloader_downloads_total`.
+|`true`
+|Ignore les notifications sans `properties.integrity` (`MissingIntegrityError`). Ne mettre `false` que si vous avez besoin des données de producteurs qui l’omettent ; le réglage s’applique à tous les abonnements. Ces fichiers sont alors enregistrés sans vérification (une corruption ou une altération en transit passe inaperçue) et comptés avec `verified="false"` dans `wis2downloader_downloads_total`.
 |===
 
 Le contenu intégré à une notification (`properties.content`) est utilisé à la place du lien, jusqu'à `DOWNLOAD_MAX_BYTES`. Les notifications avec contenu intégré mais sans lien sont enregistrées sous la dernière partie de leur `data_id`. Un contenu invalide est remplacé par le lien s'il existe.

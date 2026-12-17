@@ -23,20 +23,13 @@ FIB_TRIE = """Main:
      |-- 8.8.4.4
         /32 host LOCAL
 """
-IF_INET6 = """00000000000000000000000000000001 01 80 10 80       lo
-fe800000000000000000000000000001 02 40 20 80     eth0
-20014860486000000000000000008888 02 40 00 00     eth0
-"""
-
-PRIVATE = {ipaddress.ip_address(a) for a in ("127.0.0.1", "192.168.1.20", "fe80::1")}
+PRIVATE = {ipaddress.ip_address(a) for a in ("127.0.0.1", "192.168.1.20")}
 PUBLIC_V4 = PRIVATE | {ipaddress.ip_address("8.8.4.4")}
-PUBLIC_V6 = PRIVATE | {ipaddress.ip_address("2001:4860:4860::8888")}
 
 
 def test_parse_host_addresses():
-    assert preflight.parse_host_addresses(FIB_TRIE, IF_INET6) == {
-        ipaddress.ip_address(a) for a in
-        ("127.0.0.1", "192.168.1.20", "8.8.4.4", "::1", "fe80::1", "2001:4860:4860::8888")}
+    assert preflight.parse_host_addresses(FIB_TRIE) == {
+        ipaddress.ip_address(a) for a in ("127.0.0.1", "192.168.1.20", "8.8.4.4")}
 
 
 @pytest.mark.parametrize("bind", ["127.0.0.1", "10.1.2.3", "172.16.0.5", "192.168.1.20", "fd00::5", "[fd00::5]",
@@ -67,7 +60,7 @@ def test_not_an_ip_refused(bind):
     assert "not an IP address" in error
 
 
-@pytest.mark.parametrize("bind", ["0.0.0.0", "::", "[::]", "0:0:0:0:0:0:0:0"])
+@pytest.mark.parametrize("bind", ["0.0.0.0", "[0.0.0.0]"])
 def test_all_interfaces_refused_without_override(bind):
     error, _ = preflight.check(bind, False, True, PRIVATE)
 
@@ -92,10 +85,12 @@ def test_all_interfaces_on_host_with_public_address_needs_both_overrides():
     assert "8.8.4.4" in warning
 
 
-def test_ipv4_bind_ignores_public_ipv6():
-    # 0.0.0.0 publishes on IPv4 only
-    assert preflight.check("0.0.0.0", True, False, PUBLIC_V6) == (None, None)
-    assert "2001:4860:4860::8888" in preflight.check("::", True, False, PUBLIC_V6)[0]
+@pytest.mark.parametrize("bind", ["::", "[::]", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "::ffff:8.8.8.8",
+                                  "::ffff:192.168.1.20"])
+def test_ipv6_all_interfaces_and_mapped_refused_even_with_overrides(bind):
+    error, _ = preflight.check(bind, True, True, PRIVATE)
+
+    assert "not supported" in error
 
 
 def test_all_interfaces_fails_closed_when_interfaces_unreadable():
@@ -106,6 +101,7 @@ def test_all_interfaces_fails_closed_when_interfaces_unreadable():
     ({}, 0),
     ({"WIS2DOWNLOADER_BIND_ADDRESS": "192.168.1.20"}, 0),
     ({"WIS2DOWNLOADER_BIND_ADDRESS": "0.0.0.0"}, 1),
+    ({"WIS2DOWNLOADER_BIND_ADDRESS": "::", "WIS2DOWNLOADER_ALLOW_ALL_INTERFACES": "true"}, 1),
     ({"WIS2DOWNLOADER_BIND_ADDRESS": "8.8.8.8"}, 1),
     ({"WIS2DOWNLOADER_BIND_ADDRESS": "8.8.8.8", "WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS": "true"}, 0),
     ({"WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS": "1"}, 1),

@@ -312,7 +312,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
 |boolean
 |`false`
-|يسمح بـ `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (جميع الواجهات). يُرفض مع ذلك إذا كان للمضيف عنوان عام. تتجاوز المنافذ التي ينشرها Docker جدران الحماية على المضيف مثل `ufw`. انظر أيضًا `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
+|يسمح بـ `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (جميع الواجهات). يُرفض `::` (جميع واجهات IPv6) دائمًا؛ استخدم عنوانًا محددًا بدلًا منه. يُرفض مع ذلك إذا كان للمضيف عنوان عام. تتجاوز المنافذ التي ينشرها Docker جدران الحماية على المضيف مثل `ufw`. انظر أيضًا `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
 
 |`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
 |boolean
@@ -457,8 +457,8 @@ docker compose logs -f subscriber
 
 |`DOWNLOAD_REQUIRE_INTEGRITY`
 |boolean
-|`false`
-|تخطي الإشعارات التي لا تحتوي على `properties.integrity` (`MissingIntegrityError`). عند `false` تُحفظ هذه الملفات دون تحقق وتُحتسب بالتسمية `verified="false"` في `wis2downloader_downloads_total`.
+|`true`
+|تخطي الإشعارات التي لا تحتوي على `properties.integrity` (`MissingIntegrityError`). اضبطها على `false` فقط إذا كنت تحتاج إلى بيانات من ناشرين يغفلونها؛ ينطبق ذلك على جميع الاشتراكات. تُحفظ هذه الملفات حينئذٍ دون تحقق (لا يُكتشف التلف أو التلاعب أثناء النقل) وتُحتسب بالتسمية `verified="false"` في `wis2downloader_downloads_total`.
 |===
 
 يُستخدَم المحتوى المضمَّن في الإشعار (`properties.content`) بدلًا من الرابط، حتى `DOWNLOAD_MAX_BYTES`. تُحفَظ الإشعارات التي تحتوي على محتوى مضمَّن دون رابط باسم الجزء الأخير من `data_id`. إذا كان المحتوى غير صالح يُستخدَم الرابط إن وُجد.
