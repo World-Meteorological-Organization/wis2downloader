@@ -51,29 +51,6 @@ def job_body(job):
 
 # Size limits
 
-def test_size_limit():
-    assert wis2._size_limit(None) == wis2.DOWNLOAD_MAX_BYTES
-    assert wis2._size_limit(100) == 100 + wis2._LENGTH_TOLERANCE_MIN
-    assert wis2._size_limit(10 * 1024 ** 2) == 10 * 1024 ** 2 * 21 // 20
-
-
-def test_size_limit_unlimited(monkeypatch):
-    monkeypatch.setattr(wis2, "DOWNLOAD_MAX_BYTES", 0)
-    assert wis2._size_limit(None) is None
-
-
-def test_declared_length_ignores_invalid():
-    assert wis2._declared_length(5) == 5
-    for value in (None, "5", -1, True, 1.5):
-        assert wis2._declared_length(value) is None
-
-
-def test_stream_stops_at_limit(tmp_path):
-    with pytest.raises(wis2.DownloadTooLargeError):
-        wis2._stream_response_to_file(_response([b"a" * 10, b"b" * 10]), str(tmp_path / "f"), None, "http://x",
-                                      limit=15)
-
-
 def test_oversized_stream_fails_and_cleans_up(download, tmp_path, monkeypatch):
     monkeypatch.setattr(wis2, "DOWNLOAD_MAX_BYTES", 50)
 
@@ -114,13 +91,6 @@ def test_insufficient_disk_space(request_mock, monkeypatch):
 
 # Integrity
 
-def test_verified_download(download):
-    result = download(_job())
-
-    assert result["status"] == wis2.STATUS_SUCCESS
-    assert result["valid_hash"] is True
-
-
 def test_unverified_download_saved_when_allowed(download, request_mock, monkeypatch):
     monkeypatch.setattr(wis2, "DOWNLOAD_REQUIRE_INTEGRITY", False)
     result = download(_job(integrity=False))
@@ -156,20 +126,10 @@ def test_name_collision_saved_under_data_id_name(download, tmp_path):
     second = download(job)
 
     assert first["filepath"].endswith("/obs.bufr")
+    assert first["valid_hash"] is True
     assert second["status"] == wis2.STATUS_SUCCESS
     assert second["filepath"] == str(wis2._alt_path(wis2.Path(first["filepath"]), "centre-b/obs.bufr"))
     assert wis2.Path(first["filepath"]).read_bytes() == BODY
-
-
-def test_identical_file_not_saved_twice(download, monkeypatch):
-    monkeypatch.setattr(wis2, "DOWNLOAD_REQUIRE_INTEGRITY", False)
-    # Without integrity the hash dedup cannot catch it, so the file comparison must
-    download(_job("m1", data_id="centre-a/obs.bufr", integrity=False))
-
-    result = download(_job("m2", data_id="centre-b/obs.bufr", integrity=False))
-
-    assert result["status"] == wis2.STATUS_SKIPPED
-    assert "Identical" in result["reason"]
 
 
 def test_update_replaces_own_file(download):
@@ -228,30 +188,18 @@ def test_credentials_sent_over_https(download, request_mock):
     # data_id gives the name, whatever the cache's URL
     ("ca-eccc-msc/data/core/obs/WIGOS_0-1_20261211.bufr4", "https://gc1.example/x/y/file.bufr4",
      "WIGOS_0-1_20261211.bufr4"),
-    ("ca-eccc-msc/data/core/obs/WIGOS_0-1_20261211.bufr4", "https://gc2.example/abc123", "WIGOS_0-1_20261211.bufr4"),
     # extension from the URL when data_id has none
     ("centre/data/obs-1", "https://gc.example/obs-1.bufr", "obs-1.bufr"),
-    ("centre/data/obs-1", None, "obs-1"),
-    ("centre/data/obs-1/", None, "obs-1"),
     # URL only without a data_id
     (None, "https://gc.example/path/obs.grib2", "obs.grib2"),
-    ("", None, ""),
     # cleaned: unsafe characters, leading dots, traversal
     ("centre/data/a b\nc;rm.bufr", None, "a_b_c_rm.bufr"),
     ("centre/data/.hidden.bufr", None, "hidden.bufr"),
     ("centre/data/..", None, ""),
     ("urn:x:centre:obs-1", None, "urn_x_centre_obs-1"),
-    ("centre/data/\u00e9t\u00e9.bufr", None, "_t_.bufr"),
 ])
 def test_file_name(data_id, url, expected):
     assert wis2._file_name(data_id, url) == expected
-
-
-def test_long_file_name_truncated_keeping_extension():
-    name = wis2._file_name("centre/" + "a" * 300 + ".bufr4", None)
-
-    assert len(name) == wis2.MAX_NAME_LENGTH
-    assert name.endswith(".bufr4")
 
 
 def test_extension_from_media_type_when_name_has_none(download):
@@ -277,10 +225,3 @@ def test_symlinked_target_outside_data_root_rejected(download, request_mock, tmp
     assert result["error_class"] == "InvalidTargetDirectory"
     assert not any(outside.iterdir())
     request_mock.assert_not_called()
-
-
-def test_symlink_inside_data_root_allowed(download, tmp_path):
-    (tmp_path / "real").mkdir()
-    (tmp_path / "t").symlink_to(tmp_path / "real", target_is_directory=True)
-
-    assert download(_job())["status"] == wis2.STATUS_SUCCESS

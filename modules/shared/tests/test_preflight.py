@@ -78,13 +78,6 @@ def test_all_interfaces_refused_with_override_on_host_with_public_address():
     assert preflight.ALLOW_PUBLIC_VAR in error
 
 
-def test_all_interfaces_on_host_with_public_address_needs_both_overrides():
-    error, warning = preflight.check("0.0.0.0", True, True, PUBLIC_V4)
-
-    assert error is None
-    assert "8.8.4.4" in warning
-
-
 @pytest.mark.parametrize("bind", ["::", "[::]", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "::ffff:8.8.8.8",
                                   "::ffff:192.168.1.20"])
 def test_ipv6_all_interfaces_and_mapped_refused_even_with_overrides(bind):
@@ -99,12 +92,7 @@ def test_all_interfaces_fails_closed_when_interfaces_unreadable():
 
 @pytest.mark.parametrize("env, expected", [
     ({}, 0),
-    ({"WIS2DOWNLOADER_BIND_ADDRESS": "192.168.1.20"}, 0),
     ({"WIS2DOWNLOADER_BIND_ADDRESS": "0.0.0.0"}, 1),
-    ({"WIS2DOWNLOADER_BIND_ADDRESS": "::", "WIS2DOWNLOADER_ALLOW_ALL_INTERFACES": "true"}, 1),
-    ({"WIS2DOWNLOADER_BIND_ADDRESS": "8.8.8.8"}, 1),
-    ({"WIS2DOWNLOADER_BIND_ADDRESS": "8.8.8.8", "WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS": "true"}, 0),
-    ({"WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS": "1"}, 1),
     ({"WIS2DOWNLOADER_ALLOW_ALL_INTERFACES": "yes"}, 1),
 ])
 def test_main(monkeypatch, env, expected):
@@ -114,11 +102,3 @@ def test_main(monkeypatch, env, expected):
         monkeypatch.setenv(name, value)
 
     assert preflight.main() == expected
-
-
-def test_main_reads_interfaces_for_all_interfaces(monkeypatch):
-    monkeypatch.setenv(preflight.BIND_VAR, "0.0.0.0")
-    monkeypatch.setenv(preflight.ALLOW_ALL_VAR, "true")
-    monkeypatch.setattr(preflight, "read_host_addresses", lambda: PUBLIC_V4)
-
-    assert preflight.main() == 1

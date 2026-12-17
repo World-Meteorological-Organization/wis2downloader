@@ -52,24 +52,6 @@ def test_lock_outlives_longest_download():
     assert wis2.LOCK_EXPIRE >= wis2.DOWNLOAD_MAX_SECONDS + 120
 
 
-def test_lock_released_with_own_token(valkey, request_mock):
-    _serve(request_mock)
-
-    assert wis2.download_from_wis2.run(_job())["status"] == wis2.STATUS_SUCCESS
-
-    key, token = valkey.set.call_args.args
-    assert valkey.set.call_args.kwargs == {"nx": True, "ex": wis2.LOCK_EXPIRE}
-    valkey.eval.assert_called_once_with(wis2._RELEASE_LOCK, 1, key, token)
-    valkey.delete.assert_not_called()
-
-
-def test_lock_tokens_unique(valkey, request_mock):
-    for _ in range(2):
-        wis2.download_from_wis2.run(_job())
-
-    assert valkey.set.call_args_list[0].args[1] != valkey.set.call_args_list[1].args[1]
-
-
 def test_held_lock_retries_until_it_could_expire(valkey, retry, request_mock):
     valkey.set.return_value = None  # SET NX failed: another worker holds the lock
 

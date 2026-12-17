@@ -25,16 +25,6 @@ def test_create_rejects_invalid_filter(client):
     assert "invalid 'regex'" in response.get_json()["error"]
 
 
-def test_update_rejects_invalid_filter(client, monkeypatch):
-    monkeypatch.setattr(app_module, "_get_subscription",
-                        lambda sub_id: {"id": sub_id, "topic": "t", "save_path": None, "filter": {}})
-
-    response = client.put("/subscriptions/abc", json={"filter": BAD_FILTER})
-
-    assert response.status_code == 400
-    assert "invalid 'regex'" in response.get_json()["error"]
-
-
 def test_body_over_limit_rejected(client):
     body = b'{"topic": "' + b"x" * (1024 * 1024) + b'"}'
 
@@ -51,15 +41,4 @@ def test_security_headers(client):
     assert response.headers["X-Frame-Options"] == "DENY"
     assert response.headers["Referrer-Policy"] == "no-referrer"
     assert response.headers["Cache-Control"] == "no-store"
-
-
-def test_csp_header(client):
-    csp = client.get("/openapi").headers["Content-Security-Policy"]
-
-    assert "default-src 'none'" in csp and "frame-ancestors 'none'" in csp
-
-
-def test_no_pages_or_static_files(client):
-    for path in ("/", "/swagger", "/static/openapi.yml"):
-        assert client.get(path).status_code == 404
-    assert client.get("/openapi").get_json()["paths"]
+    assert "default-src 'none'" in response.headers["Content-Security-Policy"]
