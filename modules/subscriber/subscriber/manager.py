@@ -126,6 +126,14 @@ def load_persisted_subscriptions(valkey_client, mqtt_subscriber):
         LOGGER.error(f"Failed to load persisted subscriptions: {e}")
 
 
+def _true_or_false(value: str) -> str | None:
+    return None if value.lower() in ('true', 'false') else f"must be true or false, got {value!r}"
+
+
+def _percent(value: str) -> str | None:
+    return None if 0 <= int(value) <= 100 else f"must be between 0 and 100, got {value!r}"
+
+
 def run_manager():
 
     require_settings('subscriber', (
@@ -133,6 +141,8 @@ def run_manager():
         Setting('GLOBAL_BROKER_HOST', required=True),
         Setting('GLOBAL_BROKER_PORT', integer=True),
         Setting('QUEUE_DELAY_SECONDS', integer=True),
+        Setting('GLOBAL_BROKER_TLS', validate=_true_or_false),
+        Setting('QUEUE_MAX_VALKEY_MEMORY_PERCENT', integer=True, validate=_percent),
     ))
 
     broker_config = {
@@ -143,7 +153,11 @@ def run_manager():
         'protocol': os.getenv("MQTT_PROTOCOL", "websockets"),
         'session': os.getenv("MQTT_SESSION_ID", str(uuid4())),
         'queue_delay': int(os.getenv("QUEUE_DELAY_SECONDS", 0)),
+        'tls': os.getenv("GLOBAL_BROKER_TLS", "true").lower() == "true",
+        'max_valkey_memory_percent': int(os.getenv("QUEUE_MAX_VALKEY_MEMORY_PERCENT", 80)),
     }
+    if not broker_config['tls']:
+        LOGGER.warning("TLS disabled for %s (GLOBAL_BROKER_TLS=false)", broker_config['host'])
 
     subscriber_id = broker_config['host'].replace('.', '-')
     health_key = f"subscriber:health:{subscriber_id}"
