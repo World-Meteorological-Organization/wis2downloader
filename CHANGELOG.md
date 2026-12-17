@@ -19,6 +19,7 @@
 
 - Filters validated on create/update (rule structure; limits of 100 rules, 500 conditions, depth 10, 500-char compiling regex); HTTP 400 on error. Bodies capped at 1 MiB (413). Invalid stored filters logged at startup.
 - Security headers and CSP (`script-src 'self'`, `frame-ancestors 'none'`); no HSTS until TLS (#44).
+- `target` checked as text (no filesystem access): HTTP 400 if it leaves the data directory (was saved to the data root); a leading `/` means the data root. Invalid regex errors no longer include the exception text.
 - Swagger UI removed (`/`, `/swagger`); the web app covers every subscription action, the spec stays at `/openapi`. API serves no static files; CSP `default-src 'none'`.
 
 ## 2026-12-07

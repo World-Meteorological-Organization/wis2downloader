@@ -1,5 +1,6 @@
 import json
 import os
+import posixpath
 from pathlib import Path
 import threading
 import time
@@ -37,9 +38,6 @@ require_settings('subscription-manager', (
     Setting('SUBSCRIPTIONS_ENCRYPTION_KEY', required=True, secret=True, validate=_fernet_key_error),
     Setting('FLASK_PORT', integer=True),
 ))
-
-DATA_DIRECTORY = Path(
-    os.getenv("CONTAINER_DATA_PATH", "/data")).resolve()
 
 FLASK_HOST = os.getenv("FLASK_HOST", "0.0.0.0")
 FLASK_PORT = int(os.getenv("FLASK_PORT", 5001))
@@ -89,17 +87,22 @@ def normalise_topic(value: str | None) -> str | None:
     return value or None
 
 
-def normalise_path(userpath: str) -> str | None:
+TARGET_ERROR = "target must be a relative path inside the data directory"
+
+
+def normalise_path(userpath) -> str | None:
+    """Target directory relative to the data root (None = the root); ValueError if it would leave it.
+
+    Text only, no filesystem access: the worker resolves symlinks when it saves.
+    """
     if not userpath:
         return None
-
-    resolved_path = (DATA_DIRECTORY / userpath).resolve()
-
-    if (DATA_DIRECTORY not in resolved_path.parents and
-            resolved_path != DATA_DIRECTORY):
-        return None
-
-    return str(resolved_path.relative_to(DATA_DIRECTORY))
+    if not isinstance(userpath, str) or '\0' in userpath:
+        raise ValueError(TARGET_ERROR)
+    path = posixpath.normpath(userpath.strip().lstrip('/'))  # a leading '/' means the data root
+    if path == '..' or path.startswith('../'):
+        raise ValueError(TARGET_ERROR)
+    return None if path == '.' else path
 
 
 # Valkey pub/sub channel for subscription commands
@@ -350,7 +353,10 @@ def add_subscription():
     if topic is None:
         return jsonify({"error": "No topic provided"}), 400
 
-    save_path = normalise_path(data.get('target', '') or '')
+    try:
+        save_path = normalise_path(data.get('target'))
+    except ValueError:
+        return jsonify({"error": TARGET_ERROR}), 400
     # accept both 'filter' (new) and 'filters' (legacy) in the request body
     filter_config = data.get('filter') or data.get('filters') or {}
     if error := validate_filter(filter_config):
@@ -442,7 +448,10 @@ def update_subscription(sub_id):
 
     data = get_json()
     if 'target' in data:
-        sub_data['save_path'] = normalise_path(data['target'])
+        try:
+            sub_data['save_path'] = normalise_path(data['target'])
+        except ValueError:
+            return jsonify({"error": TARGET_ERROR}), 400
     if 'filter' in data:
         if error := validate_filter(data['filter']):
             return jsonify({"error": error}), 400

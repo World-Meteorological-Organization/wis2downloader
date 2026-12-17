@@ -25,6 +25,21 @@ def test_create_rejects_invalid_filter(client):
     assert "invalid 'regex'" in response.get_json()["error"]
 
 
+@pytest.mark.parametrize("target", ["../x", "a/../../x", "/../x", 5])
+def test_create_rejects_target_outside_data_root(client, target):
+    response = client.post("/subscriptions", json={"topic": "cache/a/wis2/#", "target": target})
+
+    assert response.status_code == 400
+    assert response.get_json() == {"error": app_module.TARGET_ERROR}
+
+
+@pytest.mark.parametrize("target, expected", [
+    (None, None), ("./", None), ("/synop", "synop"), ("a/./b/../c", "a/c"),
+])
+def test_normalise_path(target, expected):
+    assert app_module.normalise_path(target) == expected
+
+
 def test_body_over_limit_rejected(client):
     body = b'{"topic": "' + b"x" * (1024 * 1024) + b'"}'
 

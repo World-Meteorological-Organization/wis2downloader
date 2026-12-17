@@ -357,8 +357,8 @@ def _regex_error(pattern) -> str | None:
         return f"'regex' longer than {MAX_REGEX_LENGTH} characters"
     try:
         re.compile(pattern)
-    except re.error as e:
-        return f"invalid 'regex': {e}"
+    except re.error:
+        return "invalid 'regex': does not compile"  # no exception text in API responses
     return None
 
 
