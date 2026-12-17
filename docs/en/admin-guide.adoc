@@ -82,14 +82,12 @@ IMPORTANT: Before deploying to production, you must configure these security set
 The `.env` file contains sensitive credentials. Ensure it is:
 
 * Not committed to version control (add to `.gitignore`)
-* Readable only by the deployment user (`chmod 600 .env`, set by `setup.sh`)
+* Readable only by the deployment user (`chmod 600 .env`)
 * Backed up securely
 
 ==== Access Control
 
 WARNING: WIS2 Downloader does not implement authentication or authorisation on the web interface or the subscription manager REST API. Anyone with network access to the UI (port 8080) or the API (port 5002) can view, create, modify, and delete subscriptions.
-
-Before any other service starts, the `preflight` service checks `WIS2DOWNLOADER_BIND_ADDRESS` and stops the stack if it is a public address, not an IP address, or `0.0.0.0` without `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` or on a host with a public address. `docker compose logs preflight` shows the reason. The check covers the configuration only: a private address forwarded from the internet by a router or firewall is not detected, and on Docker Desktop it sees Docker's virtual machine rather than the computer's own interfaces. Set `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS=true` only if the internal network uses public address ranges; the `preflight` log then shows a warning.
 
 In a shared or internet-facing environment you *must* restrict access at the network level. Recommended approaches:
 
@@ -103,7 +101,7 @@ location / {
     proxy_pass           http://localhost:8080;
 }
 ----
-* **Firewall rules** — Restrict ports 8080 and 5002 to trusted IP ranges using `iptables`, `ufw`, or cloud security groups. Ports published by Docker bypass `ufw` and the host's `INPUT` rules: filter them in the `DOCKER-USER` chain or on an external firewall.
+* **Firewall rules** — Restrict ports 8080 and 5002 to trusted IP ranges using `iptables`, `ufw`, or cloud security groups.
 * **VPN / private network** — Deploy behind a VPN so that only authenticated VPN users can reach the services.
 
 If the system is running on a server rather than localhost, ensure port 8080 and 5002 are not publicly reachable before adding one of the access controls above.
@@ -298,17 +296,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|Host address the published API, UI and Grafana ports listen on (Prometheus and Loki always use `127.0.0.1`). Must be `127.0.0.1` or one of the host's private addresses: the stack refuses to start on a public address. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
-
-|`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
-|boolean
-|`false`
-|Allow `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0` (all interfaces). `::` (all IPv6 interfaces) is always refused; bind a specific address instead. Still refused if the host has a public address. Ports published by Docker bypass host firewalls such as `ufw`. See also `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`.
-
-|`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
-|boolean
-|`false`
-|Allow publishing on a public (globally routable) address: a public `WIS2DOWNLOADER_BIND_ADDRESS`, or `0.0.0.0` on a host with a public address (with `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true`). Only for internal networks that use public address ranges; the address must not be reachable from the internet.
+|Host address the published ports (API, UI, Grafana, Prometheus, Loki) listen on. Set to `0.0.0.0` to allow access from other machines.
 
 |`HOST_DATA_PATH`
 |path
@@ -336,11 +324,6 @@ docker compose logs -f subscriber
 |integer
 |`443`
 |Broker port
-
-|`GLOBAL_BROKER_TLS`
-|boolean
-|`true`
-|Use TLS with certificate verification on any port. Set `false` only for a local broker without TLS (e.g. a test broker).
 
 |`GLOBAL_BROKER_USERNAME`
 |string
@@ -397,17 +380,7 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|Lock expiration for concurrent download prevention (seconds); raised to at least `DOWNLOAD_MAX_SECONDS` + 120 so it outlives the longest download
-
-|`VALKEY_MAXMEMORY`
-|string
-|`3gb`
-|Valkey memory limit (`maxmemory`, e.g. `3gb`). Valkey refuses writes when it is reached, so size it for the expected backlog
-
-|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
-|integer
-|`80`
-|Subscribers drop new notifications while Valkey memory use is at or above this percentage of `VALKEY_MAXMEMORY`, keeping room for locks, deduplication and subscriptions; queueing resumes when it falls below (`0` = off)
+|Lock expiration for concurrent download prevention
 |===
 
 ==== Celery Settings
@@ -435,24 +408,7 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |Allow downloads from private, loopback and link-local addresses (e.g. a cache on a local network). Blocked downloads fail with `BlockedAddressError`.
-
-|`DOWNLOAD_MAX_BYTES`
-|integer
-|`10737418240`
-|Maximum size of a single download in bytes (`0` = no limit). A download is also stopped once it exceeds the link's declared `length` by more than 5% (at least 64 KiB). Oversized downloads fail with `DownloadTooLargeError`.
-
-|`DOWNLOAD_MIN_FREE_BYTES`
-|integer
-|`1073741824`
-|Free disk space (bytes) to keep. Downloads that would go below it fail with `InsufficientDiskSpaceError`.
-
-|`DOWNLOAD_REQUIRE_INTEGRITY`
-|boolean
-|`true`
-|Skip notifications without `properties.integrity` (`MissingIntegrityError`). Set `false` only if you need data from publishers that omit it; this applies to all subscriptions. Such files are then saved unverified (corruption or tampering in transit goes undetected) and counted with `verified="false"` in `wis2downloader_downloads_total`.
 |===
-
-Content embedded in a notification (`properties.content`) is used instead of the link, up to `DOWNLOAD_MAX_BYTES`. Notifications with embedded content but no link are saved under the last part of their `data_id`. Invalid content falls back to the link if there is one.
 
 [[container-memory-limits]]
 ==== Container Memory Limits
@@ -649,7 +605,7 @@ NOTE: Metrics are stored atomically in Valkey using `HINCRBYFLOAT` and exposed a
 
 |`wis2downloader_downloads_total`
 |Counter
-|Successfully downloaded files (labels: cache, media_type, verified)
+|Successfully downloaded files (labels: cache, media_type)
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -666,10 +622,6 @@ NOTE: Metrics are stored atomically in Valkey using `HINCRBYFLOAT` and exposed a
 |`wis2downloader_queue_errors_total`
 |Counter
 |Failures to queue a Celery task from the subscriber (labels: broker)
-
-|`wis2downloader_notifications_dropped_total`
-|Counter
-|Notifications dropped by the subscriber before queueing (labels: broker, reason: `valkey_memory`, `invalid_json`)
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -747,8 +699,6 @@ docker compose logs -f -t subscriber
 ----
 
 Logs are also collected by Loki and queryable in Grafana.
-
-To keep log volume down, download workers do not write Celery's `Task ... received`, `succeeded` or `retry` lines for downloads. Failed downloads and HTTP retries are logged as warnings, and the totals are in the metrics.
 
 == Maintenance
 

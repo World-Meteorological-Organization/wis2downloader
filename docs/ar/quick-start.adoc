@@ -157,7 +157,7 @@ IMPORTANT: غيّر كلمة المرور الافتراضية لـ Grafana بع
 |تعزيز الأمان، التوسع، متغيرات البيئة، المراقبة، الصيانة
 
 |link:api-reference.html[مرجع API]
-|توثيق REST API الكامل
+|توثيق REST API الكامل؛ واجهة Swagger التفاعلية على `http://localhost:5002/swagger`
 
 |link:developer-guide.html[دليل المطور]
 |البنية المعمارية، المكونات الداخلية، توسعة النظام

@@ -155,7 +155,7 @@ IMPORTANT: Changez le mot de passe Grafana par défaut après la première conne
 |Sécurisation, mise à l'échelle, variables d'environnement, surveillance, maintenance
 
 |link:api-reference.html[Référence API]
-|Documentation complète de l'API REST
+|Documentation complète de l'API REST ; interface Swagger interactive à l'adresse `http://localhost:5002/swagger`
 
 |link:developer-guide.html[Guide du développeur]
 |Architecture, modules internes, extension du système

@@ -89,14 +89,12 @@ IMPORTANT: 在部署到生产环境之前，必须在 `.env` 文件中配置以�
 `.env` 文件包含敏感凭据。请确保：
 
 * 不提交到版本控制（添加到 `.gitignore`）
-* 只有部署用户可读（`chmod 600 .env`，由 `setup.sh` 设置）
+* 只有部署用户可读（`chmod 600 .env`）
 * 安全备份
 
 ==== 访问控制
 
 WARNING: WIS2 Downloader 在 Web 界面和订阅管理器 REST API 上未实现身份验证或授权。任何能够访问 UI（端口 8080）或 API（端口 5002）的网络用户都可以查看、创建、修改和删除订阅。
-
-在任何其他服务启动之前，`preflight` 服务会检查 `WIS2DOWNLOADER_BIND_ADDRESS`；如果它是公网地址、不是 IP 地址，或是 `0.0.0.0` 但未设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true` 或主机有公网地址，则停止整个栈。`docker compose logs preflight` 会显示原因。该检查只针对配置：无法发现被路由器或防火墙从互联网转发的私有地址；在 Docker Desktop 上，它看到的是 Docker 虚拟机而不是计算机本身的接口。仅当内部网络使用公网地址段时才设置 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS=true`；此时 `preflight` 日志会显示警告。
 
 在共享或面向互联网的环境中，您必须在网络层面限制访问。推荐的方法：
 
@@ -110,7 +108,7 @@ location / {
     proxy_pass           http://localhost:8080;
 }
 ----
-* **防火墙规则** — 使用 `iptables`、`ufw` 或云安全组将端口 8080 和 5002 限制到受信任的 IP 范围。注意：Docker 发布的端口会绕过 `ufw` 和主机的 `INPUT` 规则，请在 `DOCKER-USER` 链或外部防火墙中进行过滤。
+* **防火墙规则** — 使用 `iptables`、`ufw` 或云安全组将端口 8080 和 5002 限制到受信任的 IP 范围。
 * **VPN / 私有网络** — 部署在 VPN 后面，使只有经过身份验证的 VPN 用户才能访问服务。
 
 如果系统运行在服务器而非本机，请在添加上述访问控制之一之前，确保端口 8080 和 5002 无法公开访问。
@@ -305,17 +303,7 @@ docker compose logs -f subscriber
 |`WIS2DOWNLOADER_BIND_ADDRESS`
 |string
 |`127.0.0.1`
-|API、UI 和 Grafana 已发布端口监听的主机地址（Prometheus 和 Loki 始终使用 `127.0.0.1`）。必须是 `127.0.0.1` 或主机的某个私有地址：使用公网地址时整个栈将拒绝启动。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
-
-|`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`
-|boolean
-|`false`
-|允许 `WIS2DOWNLOADER_BIND_ADDRESS=0.0.0.0`（所有接口）。`::`（所有 IPv6 接口）始终被拒绝；请改用具体地址。如果主机有公网地址，仍会被拒绝。Docker 发布的端口会绕过 `ufw` 等主机防火墙。另见 `WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`。
-
-|`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`
-|boolean
-|`false`
-|允许在公网（全局可路由）地址上发布：公网的 `WIS2DOWNLOADER_BIND_ADDRESS`，或在有公网地址的主机上使用 `0.0.0.0`（需同时设置 `WIS2DOWNLOADER_ALLOW_ALL_INTERFACES=true`）。仅适用于使用公网地址段的内部网络；该地址不得从互联网访问。
+|已发布端口（API、UI、Grafana、Prometheus、Loki）监听的主机地址。设为 `0.0.0.0` 以允许其他机器访问。
 
 |`HOST_DATA_PATH`
 |path
@@ -343,11 +331,6 @@ docker compose logs -f subscriber
 |integer
 |`443`
 |代理端口
-
-|`GLOBAL_BROKER_TLS`
-|boolean
-|`true`
-|在任何端口上使用 TLS 并验证证书。仅对不支持 TLS 的本地代理（例如测试代理）设为 `false`。
 
 |`GLOBAL_BROKER_USERNAME`
 |string
@@ -404,17 +387,7 @@ docker compose logs -f subscriber
 |`VALKEY_MESSAGE_LOCK`
 |integer
 |`300`
-|防止并发下载的锁过期时间（秒）；至少为 `DOWNLOAD_MAX_SECONDS` + 120，以覆盖最长的下载
-
-|`VALKEY_MAXMEMORY`
-|string
-|`3gb`
-|Valkey 内存上限（`maxmemory`，例如 `3gb`）。达到上限后 Valkey 拒绝写入，请按预期积压量设置
-
-|`QUEUE_MAX_VALKEY_MEMORY_PERCENT`
-|integer
-|`80`
-|当 Valkey 内存使用达到或超过 `VALKEY_MAXMEMORY` 的此百分比时，订阅者丢弃新通知，为锁、去重和订阅保留空间；回落到该值以下后恢复入队（`0` = 关闭）
+|防止并发下载的锁过期时间
 |===
 
 ==== Celery 设置
@@ -442,24 +415,7 @@ docker compose logs -f subscriber
 |boolean
 |`false`
 |允许从私有、回环和链路本地地址下载（例如本地网络上的缓存）。被阻止的下载以 `BlockedAddressError` 失败。
-
-|`DOWNLOAD_MAX_BYTES`
-|integer
-|`10737418240`
-|单个下载的最大字节数（`0` = 不限制）。下载超过链接声明的 `length` 5% 以上（至少 64 KiB）时也会停止。过大的下载以 `DownloadTooLargeError` 失败。
-
-|`DOWNLOAD_MIN_FREE_BYTES`
-|integer
-|`1073741824`
-|需保留的磁盘可用空间（字节）。会使可用空间低于此值的下载以 `InsufficientDiskSpaceError` 失败。
-
-|`DOWNLOAD_REQUIRE_INTEGRITY`
-|boolean
-|`true`
-|跳过没有 `properties.integrity` 的通知（`MissingIntegrityError`）。仅当需要来自省略该字段的发布方的数据时才设为 `false`；该设置适用于所有订阅。此类文件将不经校验保存（传输中的损坏或篡改无法发现），并在 `wis2downloader_downloads_total` 中以 `verified="false"` 计数。
 |===
-
-通知中嵌入的内容（`properties.content`）会代替链接使用，上限为 `DOWNLOAD_MAX_BYTES`。有嵌入内容但没有链接的通知以其 `data_id` 的最后一段作为文件名保存。内容无效时，如有链接则改用链接。
 
 [[container-memory-limits]]
 ==== 容器内存限制
@@ -656,7 +612,7 @@ NOTE: 指标使用 `HINCRBYFLOAT` 原子操作存储在 Valkey 中，并以 Prom
 
 |`wis2downloader_downloads_total`
 |Counter
-|成功下载的文件数（标签：cache, media_type, verified）
+|成功下载的文件数（标签：cache, media_type）
 
 |`wis2downloader_downloads_bytes_total`
 |Counter
@@ -673,10 +629,6 @@ NOTE: 指标使用 `HINCRBYFLOAT` 原子操作存储在 Valkey 中，并以 Prom
 |`wis2downloader_queue_errors_total`
 |Counter
 |订阅者将 Celery 任务入队失败的次数（标签：broker）
-
-|`wis2downloader_notifications_dropped_total`
-|Counter
-|订阅者在入队前丢弃的通知（标签：broker、reason：`valkey_memory`、`invalid_json`）
 
 |`wis2downloader_celery_queue_length`
 |Gauge
@@ -754,8 +706,6 @@ docker compose logs -f -t subscriber
 ----
 
 日志也由 Loki 收集，可在 Grafana 中查询。
-
-为减少日志量，下载 worker 不会为下载任务写入 Celery 的 `Task ... received`、`succeeded` 或 `retry` 行。下载失败和 HTTP 重试会以警告级别记录，总数可在指标中查看。
 
 == 维护
 

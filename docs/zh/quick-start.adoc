@@ -155,7 +155,7 @@ IMPORTANT: 首次登录后请立即修改 Grafana 的默认密码。
 |安全加固、扩展部署、环境变量、监控、维护
 
 |link:api-reference.html[API 参考]
-|完整的 REST API 文档
+|完整的 REST API 文档；交互式 Swagger 界面：`http://localhost:5002/swagger`
 
 |link:developer-guide.html[开发者指南]
 |系统架构、模块内部结构、系统扩展

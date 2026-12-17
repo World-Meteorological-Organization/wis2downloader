@@ -13,27 +13,13 @@
 - Target directory must resolve inside the data root (`InvalidTargetDirectory`).
 - Lock: unique token, compare-and-delete release, TTL ≥ `DOWNLOAD_MAX_SECONDS` + 120; waiters retry until it could expire.
 - HTTP 429/5xx retries (max 5) counted in the job, not by Celery.
-- Pool keeps 32 idle connections per cache; routine Celery task lines no longer logged.
-
-### Subscriber
-
-- TLS on any broker port; `GLOBAL_BROKER_TLS=false` to disable.
-- Notifications dropped while Valkey memory ≥ `QUEUE_MAX_VALKEY_MEMORY_PERCENT` (80) of `maxmemory`. New metric `wis2downloader_notifications_dropped_total` (`broker`, `reason`).
+- Pool keeps 32 idle connections per cache.
 
 ### API
 
 - Filters validated on create/update (rule structure; limits of 100 rules, 500 conditions, depth 10, 500-char compiling regex); HTTP 400 on error. Bodies capped at 1 MiB (413). Invalid stored filters logged at startup.
 - Security headers and CSP (`script-src 'self'`, `frame-ancestors 'none'`); no HSTS until TLS (#44).
 - Swagger UI removed (`/`, `/swagger`); the web app covers every subscription action, the spec stays at `/openapi`. API serves no static files; CSP `default-src 'none'`.
-
-### Deployment
-
-- `preflight` service runs before all others: refuses non-IP, all-interface (`WIS2DOWNLOADER_ALLOW_ALL_INTERFACES`) and public (`WIS2DOWNLOADER_ALLOW_PUBLIC_ADDRESS`) bind addresses; `::` always refused.
-- Loki and Prometheus bound to 127.0.0.1; CI ports too.
-- Valkey `--protected-mode yes`.
-- Loki, Prometheus and Grafana hardened (`cap_drop: ALL`, `no-new-privileges`, read-only root); config mounts read-only.
-- No telemetry or plugin downloads: Grafana plugin preinstall/auto-update, plugin catalog, usage reports, update checks and news feed off; Loki usage reports off. Grafana plugins come only from the pinned image.
-- `setup.sh`: `.env` mode 600; Grafana password prompt hidden, generated password not printed.
 
 ## 2026-12-07
 
@@ -49,7 +35,7 @@
 
 - One version for all packages and images: `__version__` in `modules/shared/shared/__init__.py` (PEP 440, now `1.0.0b2`); tags are `v<version>`.
 - `release.yml` runs on a version tag: checks the tag matches, runs lint/test/security, scans and pushes amd64/arm64 images to GHCR (with SBOM and provenance attestations), and publishes a GitHub Release with `docker-compose.images.yml` (digest-pinned images) and the install bundle `wis2downloader-<version>.tar.gz`. Replaces `publish.yml`.
-- Weekly scan of the latest release's published images (`security.yml`, `trivy-release`): fixable HIGH/CRITICAL findings are tracked in one issue (label `release-vulnerabilities`), closed when clean. Not a gate; fixes ship as patch releases.
+- Weekly scan of the latest release's published images (`periodic-images.yml`): fixable HIGH/CRITICAL findings are tracked in one issue (label `release-vulnerabilities`), closed when clean. Not a gate; fixes ship as patch releases.
 - Release bundles run the published images (`COMPOSE_FILE` set by `setup.sh`); `update.sh` moves to the newest patch release of the same version line.
 - Valkey runs the upstream `valkey/valkey:9.1.2-alpine` image directly (`user: valkey`); `containers/valkey` and the unused `config/redis/redis.conf` removed. Dependabot tracks compose image tags.
 - `WIS2DOWNLOADER_UID`/`GID` now set the container user at run time (`user:`) instead of being built into the images.

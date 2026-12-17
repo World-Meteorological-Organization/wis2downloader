@@ -19,6 +19,7 @@ WIS2 Downloader expose une REST API pour gérer les abonnements et surveiller le
 
 * **URL de base :** `http://localhost:5002`
 * **Spécification OpenAPI :** `http://localhost:5002/openapi`
+* **Interface Swagger :** `http://localhost:5002/swagger`
 
 NOTE: Remplacez `localhost:5002` par l'adresse de votre serveur en cas de déploiement distant. L'URL de base est configurée via `WIS2DOWNLOADER_SUBSCRIPTION_MANAGER_URL` dans `.env`.
 
@@ -414,7 +415,7 @@ GET /metrics
 
 |`wis2downloader_downloads_total`
 |Counter
-|cache, media_type, verified
+|cache, media_type
 |Fichiers téléchargés avec succès
 
 |`wis2downloader_downloads_bytes_total`
@@ -452,6 +453,16 @@ curl http://localhost:5002/metrics
 GET /openapi
 ----
 
+=== Interface Swagger
+
+Documentation API interactive disponible à :
+
+[source,http]
+----
+GET /
+GET /swagger
+----
+
 == Réponses d'erreur
 
 Toutes les réponses d'erreur suivent ce format :
@@ -478,14 +489,6 @@ Toutes les réponses d'erreur suivent ce format :
 |400
 |"queue must be one of: high_priority, large_files, small_files"
 |Nom de file d'attente inconnu
-
-|400
-|"filter ...", "rule {i}: ..."
-|Filtre mal formé ou au-delà d'une limite (le message indique la règle et le problème)
-
-|413
-|"Request body larger than 1 MiB"
-|Corps de requête de plus de 1 Mio
 
 |404
 |"Subscription '{id}' not found"
@@ -528,7 +531,7 @@ Enregistrement d'abonnement complet tel que stocké et retourné par l'API.
 
 |`credentials`
 |objet \| null
-|Identifiants utilisés pour le téléchargement, envoyés uniquement en https. Les secrets sont masqués dans les réponses.
+|Identifiants utilisés pour le téléchargement. Les secrets sont masqués dans les réponses.
 
 |`queue`
 |string

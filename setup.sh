@@ -41,7 +41,6 @@ use_release_images() {
 }
 
 if [ -f .env ]; then
-    chmod 600 .env  # holds secrets: owner only
     fill_secrets
     use_release_images
     if [ ${#ADDED[@]} -eq 0 ]; then
@@ -52,9 +51,7 @@ if [ -f .env ]; then
     exit 0
 fi
 
-# Created owner-only (umask in a subshell), so secrets are never readable by others
-(umask 077 && cp default.env .env)
-chmod 600 .env
+cp default.env .env
 fill_secrets
 use_release_images
 
@@ -78,12 +75,10 @@ GRAFANA_ADMIN_USER="${GRAFANA_ADMIN_USER:-admin}"
 sed -i "s|^GRAFANA_ADMIN_USER=.*$|GRAFANA_ADMIN_USER=\"$GRAFANA_ADMIN_USER\"|" .env
 echo "GRAFANA_ADMIN_USER set to '$GRAFANA_ADMIN_USER' in .env."
 
-# -s: not echoed; the password is only written to .env, never printed
-read -rs -p "Enter Grafana admin password (or press Enter to auto-generate): " GRAFANA_ADMIN_PASSWORD
-echo
+read -p "Enter Grafana admin password (or press Enter to auto-generate): " GRAFANA_ADMIN_PASSWORD
 if [ -z "$GRAFANA_ADMIN_PASSWORD" ]; then
     GRAFANA_ADMIN_PASSWORD="$(openssl rand -hex 16)"
-    echo "Grafana password generated; see GRAFANA_ADMIN_PASSWORD in .env."
+    echo "Auto-generated Grafana password: $GRAFANA_ADMIN_PASSWORD"
 fi
 sed -i "s|^GRAFANA_ADMIN_PASSWORD=.*$|GRAFANA_ADMIN_PASSWORD=\"$GRAFANA_ADMIN_PASSWORD\"|" .env
 echo "GRAFANA_ADMIN_PASSWORD set in .env."
